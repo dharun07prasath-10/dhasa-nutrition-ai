@@ -1,167 +1,115 @@
 import json
-from ..seed_data import SEED_FOODS
+from sqlalchemy.orm import Session
+from ..models import FoodItem
 from ..schemas import RecommendationRequest, RecommendationResponse, RecommendedMealItem
 
 TAMIL_CUISINE_HIGHLIGHTS = [
-    "Kollu (Horse Gram) Sundal & Rasam: Ancient Tamil metabolic superfood with 14g fiber and 143mg calcium per 50g.",
-    "Muttai Dosa (Egg Dosa): Traditional high-protein street food delivering complete animal protein with zero processed powders.",
-    "Soya Chunks Poriyal: Chettinad-spiced plant protein powerhouse giving 25.5g protein for just ₹11.",
-    "Kadalai Curry with Steamed Rice or Puttu: Deep roasted coconut and black chickpea stew with sustained complex carbs.",
-    "Neer Mor (Spiced Buttermilk): Refreshing digestive cooler with hing, curry leaves, and ginger for gut microbiome."
+    "Kollu (Horse Gram) Sundal & Rasam: Traditional Tamil fiber & calcium powerhouse.",
+    "Muttai Dosa (Egg Dosa): Adds complete animal protein to crispy dosa with minimal prep.",
+    "Soya Chunks Poriyal: Chettinad-spiced plant protein giving ~25g protein at ~₹11/serving.",
+    "Adai & Avial: Multi-lentil crepe delivering 3x the protein of plain white-rice dosa.",
+    "Neer Mor & Sprouted Moong: Probiotic gut support + light plant protein.",
 ]
 
 BUDGET_FRIENDLY_TIPS = [
-    "Prioritize Soya Chunks (TVP): At ₹2.31 per 10g protein, it is 6x cheaper than whey protein powder.",
-    "Use Whole Eggs instead of Egg Whites: You get double the calories, healthy fats, choline, and all micronutrients at the same unit cost.",
-    "Kala Chana (Brown Chickpeas) is 30% cheaper than white Kabuli chickpeas while packing higher dietary fiber and iron.",
-    "Grind Roasted Gram (Pottukadalai) at home into Sattu rather than buying processed commercial meal replacements.",
-    "Buy regional staples like Horse Gram (Kollu) and Ragi in bulk loose kg sacks rather than branded cartons."
+    "Affordable everyday proteins: Eggs, Soya Chunks, Lentils (Toor/Moong/Masoor Dal), Kala Chana, Rajma, Paneer, Curd, Peanuts & Sprouted Moong.",
+    "Pair grains (idli, dosa, rice, chapati) with dals, sundal, or eggs for complete amino acid balance.",
+    "Choose whole eggs rather than discarding yolks to retain fat-soluble vitamins and choline.",
+    "Avoid extreme crash diets — combine steady protein, high fiber, and colorful vegetables.",
 ]
 
-def generate_ai_recommendations(req: RecommendationRequest) -> RecommendationResponse:
-    """Generate intelligent personalized recipe recommendations matching user budget and dietary goals."""
-    recipes = [f for f in SEED_FOODS if f.get("is_recipe")]
+
+def generate_ai_recommendations(req: RecommendationRequest, db: Session) -> RecommendationResponse:
+    """Generate practical, balanced food recommendations directly from the live food database."""
+    all_items = db.query(FoodItem).all()
     matched_meals = []
 
-    pref = req.dietary_preference.lower()
-    user_allergies = [a.lower().strip() for a in req.allergies if a]
-    available_ingrs = [ing.lower().strip() for ing in req.available_ingredients if ing]
-    cuisine_pref = req.preferred_cuisine.lower()
+    pref = (req.dietary_preference or "all").lower()
+    user_allergies = [a.lower().strip() for a in (req.allergies or []) if a]
+    available_ingrs = [ing.lower().strip() for ing in (req.available_ingredients or []) if ing]
+    cuisine_pref = (req.preferred_cuisine or "").lower()
     max_time = req.available_cooking_time or 60
 
-    # Parse target protein range
     min_prot = 10.0
-    if "20g" in req.preferred_protein_range or "25g" in req.preferred_protein_range or "30g" in req.preferred_protein_range:
-        min_prot = 15.0
+    if any(t in (req.preferred_protein_range or "") for t in ("20g", "25g", "30g")):
+        min_prot = 14.0
 
-    for r in recipes:
-        # Check dietary preference filter
-        diet = r.get("dietary_type", "").lower()
+    for r in all_items:
+        diet = (r.dietary_type or "").lower()
         if pref == "vegan" and diet != "vegan":
             continue
-        elif pref == "vegetarian" and diet in ["non-vegetarian", "egg-based"]:
+        elif pref == "vegetarian" and diet in ("non-vegetarian", "egg-based"):
             continue
         elif pref == "egg-based" and diet == "non-vegetarian":
             continue
 
-        # Check allergies
-        r_name = r["name"].lower()
-        has_allergy = False
-        for alg in user_allergies:
-            if "soy" in alg and ("soya" in r_name or "tofu" in r_name):
-                has_allergy = True
-            elif "dairy" in alg and ("paneer" in r_name or "curd" in r_name or "milk" in r_name):
-                has_allergy = True
-            elif "egg" in alg and "egg" in r_name:
-                has_allergy = True
-            elif "peanut" in alg and "peanut" in r_name:
-                has_allergy = True
-            elif "fish" in alg and ("fish" in r_name or "nethili" in r_name or "sardine" in r_name or "mackerel" in r_name):
-                has_allergy = True
-        if has_allergy:
+        r_name = r.name.lower()
+        r_ings = (r.main_ingredients or "").lower()
+        if any(alg in r_name or alg in r_ings for alg in user_allergies):
             continue
 
-        # Check cooking time
-        total_time = r.get("prep_time_minutes", 10) + r.get("cooking_time_minutes", 15)
-        if total_time > max_time + 10:
+        total_time = (r.prep_time_minutes or 5) + (r.cooking_time_minutes or 10)
+        if r.is_recipe and total_time > max_time + 15:
             continue
 
-        # Calculate relevance score
         score = 0.0
         reason_parts = []
-
-        if cuisine_pref in r.get("cuisine", "").lower() or "tamil" in r.get("cuisine", "").lower():
-            score += 3.0
-            reason_parts.append(f"Authentic {r.get('cuisine')} preparation")
-
-        if r.get("protein", 0) >= min_prot:
+        if r.is_recipe:
+            score += 1.5
+        if cuisine_pref and (cuisine_pref in (r.cuisine or "").lower() or cuisine_pref in (r.region_origin or "").lower()):
             score += 2.5
-            reason_parts.append(f"Provides high protein ({r.get('protein')}g per serving)")
-
-        if r.get("cost_per_serving_inr", 0) <= 25.0:
+            reason_parts.append(f"Matches {r.cuisine} style")
+        if r.protein >= min_prot:
+            score += 2.5
+            reason_parts.append(f"High protein ({r.protein:.1f}g)")
+        if r.fiber >= 4.0:
+            score += 1.5
+            reason_parts.append(f"Fiber-rich ({r.fiber:.1f}g)")
+        if r.cost_per_serving_inr <= 30.0:
             score += 2.0
-            reason_parts.append(f"Highly budget friendly (₹{r.get('cost_per_serving_inr'):.0f} per meal)")
+            reason_parts.append(f"Affordable (₹{r.cost_per_serving_inr:.0f}/serving)")
 
-        # Check available ingredients overlap
         for ing in available_ingrs:
-            if ing in r_name or ing in r.get("main_ingredients", "").lower():
+            if ing in r_name or ing in r_ings:
                 score += 3.0
-                reason_parts.append(f"Uses your available ingredient '{ing}'")
+                reason_parts.append(f"Uses '{ing}'")
 
         try:
-            substitutions = json.loads(r.get("budget_substitutions", "[]"))
+            subs = json.loads(r.budget_substitutions or "[]")
         except Exception:
-            substitutions = ["Can be adjusted with local seasonal vegetables."]
-
+            subs = ["Pair with dal, curd, peanuts, or eggs for balanced nutrition."]
         try:
-            ingredients_list = json.loads(r.get("main_ingredients", "[]"))
+            ings_list = json.loads(r.main_ingredients or "[]")
         except Exception:
-            ingredients_list = []
-
-        match_reason = "; ".join(reason_parts) if reason_parts else "Fits your selected dietary preference and protein target."
+            ings_list = [r.name]
 
         matched_meals.append({
             "meal": RecommendedMealItem(
-                id=r.get("id"),
-                name=r.get("name"),
-                category=r.get("category"),
-                dietary_type=r.get("dietary_type"),
-                calories=r.get("calories"),
-                protein=r.get("protein"),
-                carbs=r.get("carbs"),
-                fats=r.get("fats"),
-                fiber=r.get("fiber"),
-                cost_inr=r.get("cost_per_serving_inr"),
+                id=r.id,
+                name=r.name,
+                tamil_name=r.tamil_name or "",
+                category=r.category,
+                dietary_type=r.dietary_type,
+                region_origin=r.region_origin or "India",
+                calories=r.calories,
+                protein=r.protein,
+                carbs=r.carbs,
+                fats=r.fats,
+                fiber=r.fiber,
+                cost_inr=r.cost_per_serving_inr,
                 prep_time=total_time,
-                match_reason=match_reason,
-                budget_substitutions=substitutions if isinstance(substitutions, list) else [str(substitutions)],
-                ingredients=ingredients_list if isinstance(ingredients_list, list) else [str(ingredients_list)]
+                image_url=r.image_url or "",
+                match_reason="; ".join(reason_parts) or "Balanced protein and fiber option.",
+                budget_substitutions=subs if isinstance(subs, list) else [str(subs)],
+                ingredients=ings_list if isinstance(ings_list, list) else [str(ings_list)],
             ),
-            "score": score
+            "score": score,
         })
 
-    # Sort by score descending
     matched_meals.sort(key=lambda x: x["score"], reverse=True)
-    selected_meals = [m["meal"] for m in matched_meals[:6]]
+    selected_meals = [m["meal"] for m in matched_meals[:8]]
 
-    # If fewer than 4 matched, pad with highest protein recipes that match dietary type
-    if len(selected_meals) < 4:
-        for r in sorted(recipes, key=lambda x: x.get("protein", 0), reverse=True):
-            diet = r.get("dietary_type", "").lower()
-            if pref == "vegan" and diet != "vegan":
-                continue
-            if pref == "vegetarian" and diet in ["non-vegetarian", "egg-based"]:
-                continue
-            if not any(sm.name == r["name"] for sm in selected_meals):
-                total_time = r.get("prep_time_minutes", 10) + r.get("cooking_time_minutes", 15)
-                try:
-                    subs = json.loads(r.get("budget_substitutions", "[]"))
-                except Exception:
-                    subs = []
-                try:
-                    ings = json.loads(r.get("main_ingredients", "[]"))
-                except Exception:
-                    ings = []
-                selected_meals.append(RecommendedMealItem(
-                    id=r.get("id"),
-                    name=r.get("name"),
-                    category=r.get("category"),
-                    dietary_type=r.get("dietary_type"),
-                    calories=r.get("calories"),
-                    protein=r.get("protein"),
-                    carbs=r.get("carbs"),
-                    fats=r.get("fats"),
-                    fiber=r.get("fiber"),
-                    cost_inr=r.get("cost_per_serving_inr"),
-                    prep_time=total_time,
-                    match_reason=f"Top protein-dense budget meal ({r.get('protein')}g protein).",
-                    budget_substitutions=subs if isinstance(subs, list) else [str(subs)],
-                    ingredients=ings if isinstance(ings, list) else [str(ings)]
-                ))
-            if len(selected_meals) >= 5:
-                break
-
-    total_cost = sum(m.cost_inr for m in selected_meals[:3])  # 3-meal estimate
+    total_cost = sum(m.cost_inr for m in selected_meals[:3])
     total_protein = sum(m.protein for m in selected_meals[:3])
     utilization_pct = min(100.0, (total_cost / max(req.daily_budget_inr, 1.0)) * 100.0)
 
@@ -170,6 +118,5 @@ def generate_ai_recommendations(req: RecommendationRequest) -> RecommendationRes
         daily_budget_utilization=round(utilization_pct, 1),
         protein_total_est=round(total_protein, 1),
         budget_friendly_tips=BUDGET_FRIENDLY_TIPS,
-        tamil_cuisine_highlights=TAMIL_CUISINE_HIGHLIGHTS
+        tamil_cuisine_highlights=TAMIL_CUISINE_HIGHLIGHTS,
     )
-

@@ -13,6 +13,7 @@ build/
 backend/.env
 *.db
 *.sqlite3
+*.bak
 
 # Node
 node_modules/

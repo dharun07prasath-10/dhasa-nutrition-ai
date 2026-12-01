@@ -2,76 +2,87 @@ import React, { useState, useRef } from 'react';
 import { api } from '../services/api';
 import NutritionCards from '../components/NutritionCards';
 import HealthReportBadge from '../components/HealthReportBadge';
+import DhasaLogo from '../components/DhasaLogo';
 import {
   Camera,
   Upload,
   Search,
-  Sliders,
   CheckCircle2,
   Sparkles,
-  ArrowRight,
-  TrendingUp,
-  PlusCircle,
-  FileText,
   AlertTriangle,
   RotateCcw,
-  Scale
+  Sliders,
+  Plus,
+  Trash2,
+  Bot,
+  Edit3,
 } from 'lucide-react';
 
-export default function FoodScanner({ setActiveTab, onSelectRecipe }) {
-  const [activeMode, setActiveMode] = useState('camera'); // camera, upload, manual
+export default function FoodScanner({ setActiveTab, onSelectRecipe, onAskAssistant }) {
+  const [activeMode, setActiveMode] = useState('upload');
   const [imagePreview, setImagePreview] = useState(null);
   const [imageFile, setImageFile] = useState(null);
   const [manualQuery, setManualQuery] = useState('');
+  const [customHint, setCustomHint] = useState('');
   const [portionMultiplier, setPortionMultiplier] = useState(1.0);
   const [loading, setLoading] = useState(false);
   const [scanResult, setScanResult] = useState(null);
   const [error, setError] = useState(null);
-  const [logSuccess, setLogSuccess] = useState(null);
-  const [mealType, setMealType] = useState('Lunch');
+
+  // Plate correction / multi-food editor
+  const [editingPlate, setEditingPlate] = useState(false);
+  const [editableItems, setEditableItems] = useState([]);
+  const [newPlateFood, setNewPlateFood] = useState('');
 
   const fileInputRef = useRef(null);
   const videoRef = useRef(null);
   const [cameraActive, setCameraActive] = useState(false);
 
-  // Trigger file upload dialog
-  const handleFileChange = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      setImageFile(file);
-      const reader = new FileReader();
-      reader.onload = () => {
-        setImagePreview(reader.result);
-      };
-      reader.readAsDataURL(file);
-      performScan(file, null, portionMultiplier);
+  const syncEditableItems = (result) => {
+    if (result?.recognized_items?.length) {
+      setEditableItems(
+        result.recognized_items.map((item) => ({
+          food_name: item.name,
+          portion_multiplier: item.portion_multiplier || 1.0,
+        }))
+      );
+    } else if (result?.identified_food) {
+      setEditableItems([{ food_name: result.identified_food, portion_multiplier: 1.0 }]);
     }
   };
 
-  // Start webcam
+  const handleFileChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImageFile(file);
+    const reader = new FileReader();
+    reader.onload = () => setImagePreview(reader.result);
+    reader.readAsDataURL(file);
+    performImageScan(file, customHint, portionMultiplier, 'upload');
+  };
+
   const startCamera = async () => {
+    setError(null);
     try {
       setCameraActive(true);
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
       }
-    } catch (err) {
-      setError('Camera access denied or unavailable. Please upload a photo instead.');
+    } catch {
+      setError('Camera access denied or unavailable. You can upload an image from your gallery instead.');
       setCameraActive(false);
     }
   };
 
-  // Stop webcam
   const stopCamera = () => {
-    if (videoRef.current && videoRef.current.srcObject) {
-      const stream = videoRef.current.srcObject;
-      stream.getTracks().forEach(track => track.stop());
+    if (videoRef.current?.srcObject) {
+      videoRef.current.srcObject.getTracks().forEach((track) => track.stop());
+      videoRef.current.srcObject = null;
     }
     setCameraActive(false);
   };
 
-  // Capture photo from video stream
   const capturePhoto = () => {
     if (!videoRef.current) return;
     const canvas = document.createElement('canvas');
@@ -79,125 +90,166 @@ export default function FoodScanner({ setActiveTab, onSelectRecipe }) {
     canvas.height = videoRef.current.videoHeight || 480;
     const ctx = canvas.getContext('2d');
     ctx.drawImage(videoRef.current, 0, 0, canvas.width, canvas.height);
-    
-    canvas.toBlob((blob) => {
-      const file = new File([blob], 'camera-capture.jpg', { type: 'image/jpeg' });
-      setImageFile(file);
-      setImagePreview(canvas.toDataURL('image/jpeg'));
-      stopCamera();
-      performScan(file, null, portionMultiplier);
-    }, 'image/jpeg');
+
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const file = new File([blob], 'camera-capture.jpg', { type: 'image/jpeg' });
+        setImageFile(file);
+        setImagePreview(canvas.toDataURL('image/jpeg'));
+        stopCamera();
+        performImageScan(file, customHint, portionMultiplier, 'camera');
+      },
+      'image/jpeg',
+      0.9
+    );
   };
 
-  // Perform AI scan using Hugging Face Vision API backend
-  const performScan = async (file, textQuery, mult) => {
+  const performImageScan = async (file, hint, mult, mode = 'upload') => {
     setLoading(true);
     setError(null);
-    setLogSuccess(null);
-
+    setEditingPlate(false);
     try {
-      let result;
-      if (file) {
-        const formData = new FormData();
-        formData.append('file', file);
-        if (textQuery) formData.append('custom_hint', textQuery);
-        formData.append('portion_multiplier', mult || 1.0);
-        result = await api.scanImage(formData);
-      } else {
-        const formData = new FormData();
-        formData.append('food_name', textQuery || 'Toor Dal');
-        formData.append('portion_multiplier', mult || 1.0);
-        result = await api.scanText(formData);
-      }
+      const formData = new FormData();
+      formData.append('file', file);
+      if (hint && hint.trim()) formData.append('custom_hint', hint.trim());
+      formData.append('portion_multiplier', mult || 1.0);
+      formData.append('scan_mode', mode);
+      const result = await api.scanImage(formData);
       setScanResult(result);
+      syncEditableItems(result);
     } catch (err) {
-      setError(err.message || 'Scanning failed. Please check network connection.');
+      setError(err.message || 'Scanning failed. Please verify backend connection.');
     } finally {
       setLoading(false);
     }
   };
 
-  // Handle portion change
-  const handlePortionChange = (mult) => {
-    setPortionMultiplier(mult);
-    if (scanResult) {
-      performScan(imageFile, scanResult.identified_food, mult);
+  const performTextScan = async (queryText, mult, saveHistory = true, existingScanId = null) => {
+    if (!queryText.trim()) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const formData = new FormData();
+      formData.append('food_name', queryText.trim());
+      formData.append('portion_multiplier', mult || 1.0);
+      formData.append('save_to_history', String(saveHistory));
+      if (existingScanId) formData.append('scan_id', String(existingScanId));
+      const result = await api.scanText(formData);
+      setScanResult(result);
+      syncEditableItems(result);
+    } catch (err) {
+      setError(err.message || 'Food lookup failed.');
+    } finally {
+      setLoading(false);
     }
   };
 
-  // Log scanned meal to daily tracker
-  const handleLogToTracker = async () => {
+  const handlePortionChange = async (mult) => {
+    setPortionMultiplier(mult);
     if (!scanResult) return;
+    const updatedItems = (editableItems.length ? editableItems : [{ food_name: scanResult.identified_food, portion_multiplier: 1.0 }]).map(
+      (it) => ({ ...it, portion_multiplier: mult })
+    );
+    setEditableItems(updatedItems);
+    setLoading(true);
     try {
-      await api.logMealItem({
-        log_date: new Date().toISOString().split('T')[0],
-        meal_type: mealType,
-        food_name: scanResult.identified_food,
-        serving_amount: portionMultiplier,
-        serving_unit: scanResult.serving_size,
-        calories: scanResult.calories,
-        protein: scanResult.protein,
-        carbs: scanResult.carbs,
-        fats: scanResult.fats,
-        fiber: scanResult.fiber,
-        sugar: scanResult.sugar,
-        sodium_mg: scanResult.sodium_mg,
-        saturated_fat: scanResult.saturated_fat
+      const updated = await api.confirmPlate({
+        scan_id: scanResult.scan_id,
+        items: updatedItems,
+        scan_mode: 'portion_update',
       });
-      setLogSuccess(`Added to today's ${mealType}!`);
-      setTimeout(() => setLogSuccess(null), 4000);
+      setScanResult(updated);
     } catch (err) {
-      setError('Failed to log to tracker: ' + err.message);
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSavePlateCorrection = async () => {
+    const clean = editableItems.filter((i) => i.food_name.trim());
+    if (!clean.length) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const updated = await api.confirmPlate({
+        scan_id: scanResult?.scan_id,
+        items: clean,
+        scan_mode: 'correction',
+      });
+      setScanResult(updated);
+      syncEditableItems(updated);
+      setEditingPlate(false);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRescan = () => {
+    if (imageFile) {
+      performImageScan(imageFile, customHint, portionMultiplier, activeMode === 'camera' ? 'camera' : 'upload');
+    } else {
+      setScanResult(null);
+      setImagePreview(null);
+      setError(null);
     }
   };
 
   return (
-    <div className="space-y-8 pb-16 max-w-5xl mx-auto">
-      {/* Header */}
-      <div className="space-y-2">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-100 dark:bg-brand-950 text-brand-700 dark:text-brand-300 text-xs font-bold border border-brand-200 dark:border-brand-800">
-          <Camera className="w-3.5 h-3.5" />
-          <span>Multimodal Food Recognition AI</span>
+    <div className="space-y-6 pb-16 max-w-5xl mx-auto">
+      {/* Header with Official DHASA AI Logo */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-brand-100 dark:bg-brand-950 text-brand-700 dark:text-brand-300 text-xs font-bold border border-brand-200 dark:border-brand-800">
+            <Camera className="w-3.5 h-3.5" />
+            <span>DHASA AI Food Scanner</span>
+          </div>
+          <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
+            AI Food Scanner &amp; Multi-Food Plate Analyzer
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 max-w-2xl">
+            Capture with your camera, upload a gallery image, or enter single/multiple plate items in English, Tamil, or Tanglish.
+          </p>
         </div>
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
-          DHASA Food Scanner & Nutrition Vision
-        </h1>
-        <p className="text-sm text-slate-500 max-w-2xl">
-          Point your camera at a meal or packaged food label, or upload a photo. Our vision AI identifies the dish, estimates energy & fats breakdown, and suggests high-protein budget swaps.
-        </p>
+        <div className="bg-black p-1.5 rounded-xl border border-slate-800 self-start shrink-0">
+          <DhasaLogo className="h-14 w-auto" />
+        </div>
       </div>
 
-      {/* Mode Selector Tabs */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+      {/* Mode Selector */}
+      <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => {
             setActiveMode('camera');
             startCamera();
           }}
-          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all ${
+          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors ${
             activeMode === 'camera'
-              ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
-              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
+              ? 'bg-brand-500 text-white shadow-sm'
+              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
           }`}
         >
           <Camera className="w-4 h-4" />
-          <span>Camera Live Capture</span>
+          <span>Open Camera</span>
         </button>
 
         <button
           onClick={() => {
             stopCamera();
             setActiveMode('upload');
-            if (fileInputRef.current) fileInputRef.current.click();
+            fileInputRef.current?.click();
           }}
-          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all ${
+          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors ${
             activeMode === 'upload'
-              ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
-              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
+              ? 'bg-brand-500 text-white shadow-sm'
+              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
           }`}
         >
           <Upload className="w-4 h-4" />
-          <span>Upload Image / Label</span>
+          <span>Upload from Gallery</span>
         </button>
 
         <button
@@ -205,319 +257,428 @@ export default function FoodScanner({ setActiveTab, onSelectRecipe }) {
             stopCamera();
             setActiveMode('manual');
           }}
-          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all ${
+          className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-colors ${
             activeMode === 'manual'
-              ? 'bg-brand-500 text-white shadow-md shadow-brand-500/20'
-              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
+              ? 'bg-brand-500 text-white shadow-sm'
+              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
           }`}
         >
           <Search className="w-4 h-4" />
-          <span>Manual Food Search</span>
+          <span>Type Meal / Multi-Food Plate</span>
         </button>
 
         <input
-          ref={fileInputRef}
           type="file"
           accept="image/*"
-          className="hidden"
+          ref={fileInputRef}
           onChange={handleFileChange}
+          className="hidden"
         />
       </div>
 
-      {/* Input / Scanner Viewport Area */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm">
-        {/* Camera Video Stream */}
+      {/* Scanner Input Card */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4">
         {activeMode === 'camera' && cameraActive && (
-          <div className="space-y-4 text-center">
-            <div className="relative rounded-2xl overflow-hidden bg-black max-w-lg mx-auto aspect-video">
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                className="w-full h-full object-cover"
-              />
-              <div className="absolute inset-0 border-2 border-dashed border-white/50 rounded-2xl pointer-events-none m-6"></div>
-            </div>
-            <div className="flex justify-center gap-3">
+          <div className="space-y-3">
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              className="w-full max-h-80 rounded-2xl bg-black object-cover"
+            />
+            <div className="flex flex-wrap gap-2">
               <button
                 onClick={capturePhoto}
-                className="px-6 py-3 rounded-2xl bg-brand-500 hover:bg-brand-600 text-white font-extrabold text-sm shadow-lg shadow-brand-500/30 flex items-center gap-2"
+                className="px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold text-xs sm:text-sm flex items-center gap-2"
               >
-                <Camera className="w-5 h-5" />
-                <span>Snap & Analyze</span>
+                <Camera className="w-4 h-4" />
+                <span>Capture &amp; Analyze</span>
               </button>
               <button
                 onClick={stopCamera}
-                className="px-4 py-3 rounded-2xl bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-sm"
+                className="px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-bold"
               >
-                Cancel
+                Cancel Camera
               </button>
             </div>
           </div>
         )}
 
-        {/* Upload Box if no camera */}
-        {activeMode === 'upload' && !imagePreview && (
-          <div
-            onClick={() => fileInputRef.current?.click()}
-            className="border-2 border-dashed border-slate-300 dark:border-slate-700 rounded-2xl p-10 text-center cursor-pointer hover:border-brand-500 transition-colors space-y-3"
-          >
-            <div className="w-16 h-16 rounded-3xl bg-brand-50 dark:bg-brand-950/60 text-brand-600 dark:text-brand-400 flex items-center justify-center mx-auto">
-              <Upload className="w-8 h-8" />
-            </div>
-            <div>
-              <p className="font-extrabold text-slate-800 dark:text-slate-200 text-base">
-                Click to upload a food photograph or nutrition label
-              </p>
-              <p className="text-xs text-slate-400 mt-1">Supports PNG, JPG, WEBP up to 10MB</p>
-            </div>
-          </div>
-        )}
-
-        {/* Manual Search Mode */}
         {activeMode === 'manual' && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (manualQuery.trim()) {
-                performScan(null, manualQuery.trim(), portionMultiplier);
-              }
+              setImageFile(null);
+              setImagePreview(null);
+              performTextScan(manualQuery, portionMultiplier, true);
             }}
-            className="space-y-4 max-w-xl mx-auto"
+            className="space-y-3"
           >
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-500">
-              Enter Indian Food or Meal Name
+            <label className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              Enter Single Food or Comma-Separated Mixed Plate (English / Tamil / Tanglish)
             </label>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
                 value={manualQuery}
                 onChange={(e) => setManualQuery(e.target.value)}
-                placeholder="e.g., Soya chunks poriyal, Moong dal chilla, Egg dosa..."
-                className="flex-1 px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+                placeholder="e.g. Idli, Sambar, Boiled Egg  or  இட்லி  or  Soya Chunks"
+                className="flex-1 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
               <button
                 type="submit"
-                disabled={loading}
-                className="px-6 py-3 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold text-sm shadow-md"
+                disabled={loading || !manualQuery.trim()}
+                className="px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 disabled:opacity-50 text-white font-bold text-xs sm:text-sm"
               >
-                Search
+                Analyze Meal
               </button>
             </div>
           </form>
         )}
 
-        {/* Loading Indicator */}
-        {loading && (
-          <div className="py-12 text-center space-y-4">
-            <div className="w-12 h-12 rounded-full border-4 border-brand-500 border-t-transparent animate-spin mx-auto"></div>
-            <div>
-              <p className="font-extrabold text-slate-900 dark:text-white text-base">Analyzing Food With AI Vision...</p>
-              <p className="text-xs text-slate-400">Classifying ingredients & looking up Indian Food Composition Tables (IFCT)</p>
+        {activeMode !== 'manual' && !cameraActive && (
+          <div className="space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+              <input
+                type="text"
+                value={customHint}
+                onChange={(e) => setCustomHint(e.target.value)}
+                placeholder="Optional plate hint (e.g. '2 Idli, Sambar' if photo has mixed items)"
+                className="flex-1 px-4 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+              />
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="px-4 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold flex items-center gap-2 shrink-0"
+              >
+                <Upload className="w-4 h-4" />
+                <span>Choose Image</span>
+              </button>
             </div>
+
+            {imagePreview && (
+              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 pt-2">
+                <img
+                  src={imagePreview}
+                  alt="Captured meal preview"
+                  className="w-36 h-28 object-cover rounded-xl border border-slate-200 dark:border-slate-700"
+                />
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={handleRescan}
+                    disabled={loading}
+                    className="px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Rescan Photo</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
-        {/* Error Notification */}
+        {loading && (
+          <div className="py-4 flex items-center gap-2.5 text-xs font-bold text-brand-600 dark:text-brand-400">
+            <div className="w-4 h-4 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
+            <span>Analyzing food image and matching verified nutrition database...</span>
+          </div>
+        )}
+
         {error && (
-          <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
+          <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-semibold flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
         )}
       </div>
 
-      {/* SCAN RESULTS DISPLAY */}
-      {scanResult && !loading && (
-        <div className="space-y-8 animate-fadeIn">
-          {/* Identified Food Header Card */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="flex gap-4 items-center">
-                {imagePreview && (
-                  <img
-                    src={imagePreview}
-                    alt="Scanned Food"
-                    className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shadow-sm"
-                  />
-                )}
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold uppercase tracking-wider text-brand-600 dark:text-brand-400">
-                      AI Food Match ({Math.round(scanResult.confidence * 100)}% Confidence)
-                    </span>
-                  </div>
-                  <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-1">
-                    {scanResult.identified_food}
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-1">
-                    Serving: <strong className="text-slate-700 dark:text-slate-300">{scanResult.serving_size}</strong> • Data: {scanResult.data_source}
+      {/* Scan Result Display */}
+      {scanResult && (
+        <div className="space-y-6">
+          {/* Confidence / Confirmation Alert */}
+          {scanResult.needs_confirmation && (
+            <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-amber-900 dark:text-amber-200">
+                <AlertTriangle className="w-5 h-5 shrink-0 text-amber-500 mt-0.5" />
+                <div className="text-xs space-y-0.5">
+                  <p className="font-extrabold">Please Confirm or Correct Food Recognition</p>
+                  <p>
+                    AI confidence is {Math.round(scanResult.confidence * 100)}%. Click &ldquo;Correct Food / Edit Plate&rdquo; if the dish or portion needs adjustment.
                   </p>
                 </div>
               </div>
-
-              {/* Log to Tracker Button */}
-              <div className="flex flex-col sm:flex-row items-end sm:items-center gap-2">
-                <select
-                  value={mealType}
-                  onChange={(e) => setMealType(e.target.value)}
-                  className="px-3 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold"
-                >
-                  <option value="Breakfast">Breakfast</option>
-                  <option value="Lunch">Lunch</option>
-                  <option value="Evening Snacks">Evening Snacks</option>
-                  <option value="Dinner">Dinner</option>
-                </select>
-
-                <button
-                  onClick={handleLogToTracker}
-                  className="px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold text-xs shadow-md shadow-brand-500/20 flex items-center gap-1.5 transition-all"
-                >
-                  <PlusCircle className="w-4 h-4" />
-                  <span>Log to Tracker</span>
-                </button>
-              </div>
+              <button
+                onClick={() => setEditingPlate(true)}
+                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold shrink-0"
+              >
+                Confirm / Correct Food
+              </button>
             </div>
+          )}
 
-            {logSuccess && (
-              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{logSuccess}</span>
-              </div>
-            )}
-
-            {/* Portion Adjuster Controls (Requirement 5) */}
-            <div className="bg-slate-50 dark:bg-slate-800/60 rounded-2xl p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
-                  <Sliders className="w-3.5 h-3.5" /> Portion Size Adjustment
-                </span>
-                <span className="text-xs font-extrabold text-brand-600 dark:text-brand-400">
-                  {portionMultiplier}x Multiplier ({scanResult.serving_weight_g}g)
-                </span>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                {scanResult.portion_options?.map((opt, idx) => (
-                  <button
-                    key={idx}
-                    onClick={() => handlePortionChange(opt.multiplier)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                      portionMultiplier === opt.multiplier
-                        ? 'bg-brand-500 text-white'
-                        : 'bg-white dark:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-600'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Fine Portion Slider */}
-              <input
-                type="range"
-                min="0.25"
-                max="3.0"
-                step="0.25"
-                value={portionMultiplier}
-                onChange={(e) => handlePortionChange(parseFloat(e.target.value))}
-                className="w-full accent-brand-500 cursor-pointer"
+          {/* Identified Food Header Card */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex flex-col md:flex-row gap-5 items-start md:items-center justify-between">
+            <div className="flex items-center gap-4">
+              <img
+                src={imagePreview || scanResult.food_image_url || '/food-placeholder.svg'}
+                onError={(e) => {
+                  e.currentTarget.src = '/food-placeholder.svg';
+                }}
+                alt={scanResult.identified_food}
+                className="w-24 h-24 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
               />
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
+                    {Math.round(scanResult.confidence * 100)}% Confidence
+                  </span>
+                  {scanResult.is_multi_food_plate && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 text-[11px] font-bold">
+                      Multi-Food Plate ({scanResult.recognized_items.length} items)
+                    </span>
+                  )}
+                </div>
+                <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
+                  {scanResult.identified_food}
+                </h2>
+                {scanResult.tamil_name && (
+                  <p className="text-xs font-bold text-brand-600 dark:text-brand-400">{scanResult.tamil_name}</p>
+                )}
+                <p className="text-xs text-slate-500">
+                  Estimated Portion: <span className="font-bold text-slate-700 dark:text-slate-300">{scanResult.serving_size}</span> &bull; Source: {scanResult.data_source}
+                </p>
+              </div>
             </div>
 
-            {/* Scientific Health Report */}
-            <HealthReportBadge report={scanResult.health_assessment} />
-
-            {/* Complete Detailed Nutrient Breakdown Cards */}
-            <NutritionCards data={scanResult} servingWeight={scanResult.serving_weight_g} />
-
-            {/* Uncertainty Notice (Requirement 7) */}
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 text-xs text-slate-500 leading-relaxed">
-              <strong>Nutritional Uncertainty Disclosure:</strong> {scanResult.uncertainty_note}
+            <div className="flex flex-wrap gap-2">
+              <button
+                onClick={() => setEditingPlate((prev) => !prev)}
+                className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>Correct Food / Edit Plate</span>
+              </button>
+              <button
+                onClick={handleRescan}
+                className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Rescan</span>
+              </button>
+              {onAskAssistant && (
+                <button
+                  onClick={() => onAskAssistant(scanResult.scan_id)}
+                  className="px-3.5 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <Bot className="w-3.5 h-3.5" />
+                  <span>Ask DHASA AI</span>
+                </button>
+              )}
             </div>
           </div>
 
-          {/* HIGH-PROTEIN BUDGET ALTERNATIVES (Requirement 7) */}
-          {scanResult.high_protein_alternatives && scanResult.high_protein_alternatives.length > 0 && (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm space-y-4">
-              <div className="flex items-center gap-2">
-                <TrendingUp className="w-5 h-5 text-emerald-500" />
-                <h3 className="font-extrabold text-slate-900 dark:text-white text-base">
-                  Similar High-Protein Budget Alternatives
-                </h3>
+          {/* Interactive Plate Correction & Multi-Food Editor */}
+          {editingPlate && (
+            <div className="bg-slate-50 dark:bg-slate-900 border border-brand-400/50 rounded-2xl p-5 space-y-4">
+              <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
+                Correct Recognized Food(s) &amp; Individual Portions
+              </h3>
+              <div className="space-y-2.5">
+                {editableItems.map((item, idx) => (
+                  <div key={idx} className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+                    <input
+                      type="text"
+                      value={item.food_name}
+                      onChange={(e) => {
+                        const copy = [...editableItems];
+                        copy[idx].food_name = e.target.value;
+                        setEditableItems(copy);
+                      }}
+                      placeholder="Food name (English, Tamil, or Tanglish)"
+                      className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-semibold"
+                    />
+                    <div className="flex items-center gap-2">
+                      <label className="text-[11px] font-bold text-slate-500">Servings:</label>
+                      <input
+                        type="number"
+                        step="0.25"
+                        min="0.25"
+                        max="6"
+                        value={item.portion_multiplier}
+                        onChange={(e) => {
+                          const copy = [...editableItems];
+                          copy[idx].portion_multiplier = parseFloat(e.target.value) || 1.0;
+                          setEditableItems(copy);
+                        }}
+                        className="w-20 px-2.5 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold"
+                      />
+                      {editableItems.length > 1 && (
+                        <button
+                          onClick={() => setEditableItems(editableItems.filter((_, i) => i !== idx))}
+                          className="p-2 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
-              <p className="text-xs text-slate-500">
-                Swap with these verified economical staples to maximize protein absorption per rupee:
-              </p>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                {scanResult.high_protein_alternatives.map((alt, idx) => (
+              {/* Add another item to plate */}
+              <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <input
+                  type="text"
+                  value={newPlateFood}
+                  onChange={(e) => setNewPlateFood(e.target.value)}
+                  placeholder="Add another item on plate (e.g. Sambar, Boiled Egg, Curd)"
+                  className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newPlateFood.trim()) return;
+                    setEditableItems([...editableItems, { food_name: newPlateFood.trim(), portion_multiplier: 1.0 }]);
+                    setNewPlateFood('');
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-xs font-bold inline-flex items-center gap-1"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Item to Plate</span>
+                </button>
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  onClick={() => setEditingPlate(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-400"
+                >
+                  Cancel
+                </button>
+                <button
+                  onClick={handleSavePlateCorrection}
+                  className="px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold inline-flex items-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Save &amp; Recalculate</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Portion Multiplier Controls */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
+              <Sliders className="w-4 h-4 text-brand-500" />
+              <span>Adjust Serving Size:</span>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {scanResult.portion_options.map((opt) => (
+                <button
+                  key={opt.label}
+                  onClick={() => handlePortionChange(opt.multiplier)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
+                    Math.abs(portionMultiplier - opt.multiplier) < 0.05
+                      ? 'bg-brand-500 text-white border-brand-500'
+                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Multi-Food Plate Breakdown */}
+          {scanResult.recognized_items?.length > 1 && (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-3">
+              <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
+                Plate Breakdown ({scanResult.recognized_items.length} Foods Detected)
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {scanResult.recognized_items.map((item, idx) => (
                   <div
                     key={idx}
-                    className="p-4 rounded-2xl bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/40 space-y-2 flex flex-col justify-between"
+                    className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center gap-3"
                   >
-                    <div>
-                      <h4 className="font-bold text-sm text-slate-900 dark:text-white">{alt.name}</h4>
-                      <p className="text-xs text-emerald-700 dark:text-emerald-400 font-extrabold mt-1">
-                        {alt.protein}g Protein • ₹{alt.cost_per_serving} / serving
+                    <img
+                      src={item.image_url || '/food-placeholder.svg'}
+                      onError={(e) => {
+                        e.currentTarget.src = '/food-placeholder.svg';
+                      }}
+                      alt={item.name}
+                      className="w-12 h-12 rounded-lg object-cover shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{item.name}</p>
+                      <p className="text-[11px] text-slate-500">
+                        {item.serving_label} &bull; {item.calories} kcal &bull; {item.protein}g P / {item.carbs}g C / {item.fats}g F
                       </p>
                     </div>
-                    <p className="text-[11px] text-slate-500 leading-relaxed border-t border-emerald-100 dark:border-emerald-800/40 pt-2">
-                      {alt.saving_tip}
-                    </p>
                   </div>
                 ))}
               </div>
             </div>
           )}
 
-          {/* RECOMMENDED RECIPES USING DETECTED INGREDIENTS (Requirement 7) */}
-          {scanResult.recommended_recipes && scanResult.recommended_recipes.length > 0 && (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 shadow-sm space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-amber-500" />
-                  <h3 className="font-extrabold text-slate-900 dark:text-white text-base">
-                    Recipes Using Detected Ingredients
-                  </h3>
-                </div>
-                <span className="text-xs text-slate-500">Quick healthy meals</span>
-              </div>
+          {/* Uncertainty Note */}
+          <div className="p-3.5 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
+            <strong>Measurement Transparency:</strong> {scanResult.uncertainty_note}{' '}
+            {scanResult.missing_nutrients_note && <span>({scanResult.missing_nutrients_note})</span>}
+          </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+          {/* Full Macro, Fat & Micronutrient Cards */}
+          <NutritionCards data={scanResult} />
+
+          {/* Health Report Badge */}
+          <HealthReportBadge report={scanResult.health_assessment} />
+
+          {/* High-Protein Alternatives & Recipes */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
+              <div className="flex items-center gap-2 text-sm font-extrabold text-slate-900 dark:text-white">
+                <Sparkles className="w-4 h-4 text-emerald-500" />
+                <span>Affordable High-Protein Alternatives</span>
+              </div>
+              <div className="space-y-2.5">
+                {scanResult.high_protein_alternatives.map((alt, i) => (
+                  <div key={i} className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700/60">
+                    <div className="flex justify-between text-xs font-bold">
+                      <span>{alt.name}</span>
+                      <span className="text-emerald-600 dark:text-emerald-400">{alt.protein}g protein</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-1">{alt.saving_tip}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                Related Healthy Recipes
+              </h3>
+              <div className="space-y-2.5">
                 {scanResult.recommended_recipes.map((rec) => (
-                  <div
+                  <button
                     key={rec.id}
-                    onClick={() => {
-                      if (onSelectRecipe) onSelectRecipe(rec.id);
-                      setActiveTab('recipe_detail');
-                    }}
-                    className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 hover:border-brand-500 cursor-pointer transition-all hover:-translate-y-1 bg-slate-50/50 dark:bg-slate-800/40 flex flex-col justify-between"
+                    onClick={() => onSelectRecipe && onSelectRecipe(rec.id)}
+                    className="w-full text-left p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 hover:border-brand-500 border border-slate-200/70 dark:border-slate-700/60 flex justify-between items-center transition-colors"
                   >
                     <div>
-                      <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-brand-100 dark:bg-brand-950 text-brand-700 dark:text-brand-300">
-                        {rec.cuisine}
-                      </span>
-                      <h4 className="font-bold text-sm text-slate-900 dark:text-white mt-2 line-clamp-1">
-                        {rec.name}
-                      </h4>
-                      <p className="text-xs text-slate-500 mt-1">
-                        {rec.prep_time} mins • {rec.difficulty}
-                      </p>
+                      <p className="text-xs font-bold text-slate-900 dark:text-white">{rec.name}</p>
+                      <p className="text-[11px] text-slate-500">{rec.cuisine} &bull; {rec.prep_time} mins</p>
                     </div>
-
-                    <div className="mt-3 pt-2 border-t border-slate-200 dark:border-slate-700 flex justify-between text-xs font-bold">
-                      <span className="text-emerald-600 dark:text-emerald-400">{rec.protein}g Protein</span>
-                      <span className="text-amber-600 dark:text-amber-400">₹{rec.cost_inr}</span>
-                    </div>
-                  </div>
+                    <span className="text-xs font-extrabold text-brand-600 dark:text-brand-400">
+                      {rec.protein}g P
+                    </span>
+                  </button>
                 ))}
               </div>
             </div>
-          )}
+          </div>
         </div>
       )}
     </div>
   );
 }
-

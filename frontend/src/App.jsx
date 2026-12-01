@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
+import { useAuth } from './context/AuthContext';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
+import AuthPage from './pages/AuthPage';
 import Dashboard from './pages/Dashboard';
 import FoodScanner from './pages/FoodScanner';
 import ProteinExplorer from './pages/ProteinExplorer';
@@ -10,13 +12,17 @@ import MealPlanner from './pages/MealPlanner';
 import CostComparison from './pages/CostComparison';
 import ShoppingList from './pages/ShoppingList';
 import SavedRecipes from './pages/SavedRecipes';
-import DailyTracker from './pages/DailyTracker';
 import AIAssistant from './pages/AIAssistant';
 import UserProfile from './pages/UserProfile';
+import ScanHistoryPage from './pages/ScanHistoryPage';
+import DietChartPage from './pages/DietChartPage';
+import AdminDashboard from './pages/AdminDashboard';
 
 export default function App() {
+  const { user, loading } = useAuth();
   const [activeTab, setActiveTab] = useState('dashboard');
-  const [selectedRecipeId, setSelectedRecipeId] = useState(83); // Soya Chunks Poriyal as default active recipe
+  const [selectedRecipeId, setSelectedRecipeId] = useState(83);
+  const [assistantScanContextId, setAssistantScanContextId] = useState(null);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
 
   const handleSelectRecipe = (id) => {
@@ -24,18 +30,34 @@ export default function App() {
     setActiveTab('recipe_detail');
   };
 
+  const handleAskAssistantAboutScan = (scanId) => {
+    setAssistantScanContextId(scanId);
+    setActiveTab('assistant');
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center gap-4">
+        <div className="w-10 h-10 border-4 border-brand-500 border-t-transparent rounded-full animate-spin" />
+        <p className="text-xs font-bold text-slate-400">Connecting to DHASA AI...</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthPage />;
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col transition-colors">
-      {/* Top Navbar */}
       <Navbar
-        onMenuToggle={() => setIsMobileOpen(prev => !prev)}
+        onMenuToggle={() => setIsMobileOpen((prev) => !prev)}
         isMobileOpen={isMobileOpen}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
       />
 
       <div className="flex-1 flex max-w-7xl w-full mx-auto">
-        {/* Left Sidebar */}
         <Sidebar
           activeTab={activeTab}
           setActiveTab={setActiveTab}
@@ -43,14 +65,17 @@ export default function App() {
           setIsMobileOpen={setIsMobileOpen}
         />
 
-        {/* Main Content Area */}
         <main className="flex-1 lg:pl-64 p-4 sm:p-6 lg:p-8 overflow-y-auto">
           {activeTab === 'dashboard' && (
             <Dashboard setActiveTab={setActiveTab} onSelectRecipe={handleSelectRecipe} />
           )}
 
           {activeTab === 'scanner' && (
-            <FoodScanner setActiveTab={setActiveTab} onSelectRecipe={handleSelectRecipe} />
+            <FoodScanner
+              setActiveTab={setActiveTab}
+              onSelectRecipe={handleSelectRecipe}
+              onAskAssistant={handleAskAssistantAboutScan}
+            />
           )}
 
           {activeTab === 'explorer' && (
@@ -69,6 +94,12 @@ export default function App() {
             <Recommendations onSelectRecipe={handleSelectRecipe} setActiveTab={setActiveTab} />
           )}
 
+          {activeTab === 'diet_charts' && <DietChartPage />}
+
+          {activeTab === 'scan_history' && (
+            <ScanHistoryPage setActiveTab={setActiveTab} onAskAssistant={handleAskAssistantAboutScan} />
+          )}
+
           {activeTab === 'meal_planner' && (
             <MealPlanner onSelectRecipe={handleSelectRecipe} setActiveTab={setActiveTab} />
           )}
@@ -77,28 +108,19 @@ export default function App() {
             <CostComparison onSelectRecipe={handleSelectRecipe} setActiveTab={setActiveTab} />
           )}
 
-          {activeTab === 'shopping_list' && (
-            <ShoppingList />
-          )}
+          {activeTab === 'shopping_list' && <ShoppingList />}
 
           {activeTab === 'saved_recipes' && (
             <SavedRecipes onSelectRecipe={handleSelectRecipe} setActiveTab={setActiveTab} />
           )}
 
-          {activeTab === 'tracker' && (
-            <DailyTracker />
-          )}
+          {activeTab === 'assistant' && <AIAssistant scanContextId={assistantScanContextId} />}
 
-          {activeTab === 'assistant' && (
-            <AIAssistant />
-          )}
+          {activeTab === 'profile' && <UserProfile />}
 
-          {activeTab === 'profile' && (
-            <UserProfile />
-          )}
+          {activeTab === 'admin' && user.role === 'admin' && <AdminDashboard />}
         </main>
       </div>
     </div>
   );
 }
-

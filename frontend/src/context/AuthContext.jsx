@@ -8,37 +8,48 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Initial fetch of profile (or demo user auto-authenticated)
-    api.getProfile()
-      .then(userData => {
+    const token = localStorage.getItem('ai_fitness_token');
+    if (!token) {
+      setLoading(false);
+      return;
+    }
+
+    api
+      .getProfile()
+      .then((userData) => {
         setUser(userData);
       })
-      .catch(err => {
-        console.warn('Initial profile load notice:', err.message);
+      .catch(() => {
+        localStorage.removeItem('ai_fitness_token');
+        setUser(null);
       })
       .finally(() => {
         setLoading(false);
       });
   }, []);
 
-  const login = async (username, password) => {
-    const data = await api.login({ username, password });
+  const login = async (email, password) => {
+    const data = await api.login({ email, password });
     localStorage.setItem('ai_fitness_token', data.access_token);
     setUser(data.user);
     return data;
   };
 
-  const register = async (formData) => {
-    const data = await api.register(formData);
+  const signup = async ({ full_name, email, password }) => {
+    const data = await api.signup({ full_name, email, password });
     localStorage.setItem('ai_fitness_token', data.access_token);
     setUser(data.user);
     return data;
   };
 
-  const logout = () => {
+  const logout = async () => {
+    try {
+      await api.logout();
+    } catch {
+      // Proceed with local token cleanup even if backend is unreachable
+    }
     localStorage.removeItem('ai_fitness_token');
-    // Refresh page or revert to default demo user
-    api.getProfile().then(setUser).catch(() => setUser(null));
+    setUser(null);
   };
 
   const updateUser = (newUserData) => {
@@ -46,11 +57,10 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, updateUser }}>
+    <AuthContext.Provider value={{ user, loading, login, signup, register: signup, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   );
 }
 
 export const useAuth = () => useContext(AuthContext);
-

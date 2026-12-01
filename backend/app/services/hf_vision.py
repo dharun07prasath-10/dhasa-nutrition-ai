@@ -1,88 +1,364 @@
 import base64
 import io
+import json
+import re
+from typing import List, Optional, Tuple
 import requests
 from PIL import Image
+from sqlalchemy import or_
+from sqlalchemy.orm import Session
 from ..config import settings
-from ..seed_data import SEED_FOODS
+from ..models import FoodItem, FoodAlias
 
-# Map recognized labels from vision models to our rich Indian food database
+# Map common vision labels / Tanglish / Tamil words to canonical database search terms
 FOOD_NAME_SYNONYMS = {
+    "idli": "Steamed Idli",
+    "இட்லி": "Steamed Idli",
+    "masala dosa": "Masala Dosa",
+    "egg dosa": "High-Protein Egg Dosa",
+    "muttai dosa": "High-Protein Egg Dosa",
+    "dosa": "Plain Rice & Urad Dal Dosa",
+    "தோசை": "Plain Rice & Urad Dal Dosa",
+    "sambar": "South Indian Toor Dal Sambar",
+    "சாம்பார்": "South Indian Toor Dal Sambar",
+    "pongal": "Ven Pongal",
+    "பொங்கல்": "Ven Pongal",
+    "curd rice": "Curd Rice",
+    "thayir sadam": "Curd Rice",
     "egg": "Whole Chicken Egg (Boiled Large)",
     "boiled egg": "Whole Chicken Egg (Boiled Large)",
-    "omelette": "Two-Egg Masala Omelette with Onions & Chillies",
-    "omelet": "Two-Egg Masala Omelette with Onions & Chillies",
+    "முட்டை": "Whole Chicken Egg (Boiled Large)",
+    "muttai": "Whole Chicken Egg (Boiled Large)",
+    "omelette": "Two-Egg Masala Omelette",
+    "omelet": "Two-Egg Masala Omelette",
+    "chicken biryani": "Chicken Biryani",
+    "biryani": "Chicken Biryani",
+    "பிரியாணி": "Chicken Biryani",
     "chicken": "Spiced Grilled Chicken Breast",
-    "fried chicken": "Spiced Grilled Chicken Breast",
-    "chicken breast": "Raw Skinless Chicken Breast",
-    "chicken curry": "Homestyle Chicken Keema Bhurji",
-    "fish": "Pan-Fried Sardines (Mathi Fry South Indian)",
-    "fried fish": "Crispy Tawa Nethili (Anchovies Fry)",
-    "mackerel": "Tawa Seared Mackerel with Curry Leaf Paste",
-    "sardine": "Pan-Fried Sardines (Mathi Fry South Indian)",
+    "kozhi": "Spiced Grilled Chicken Breast",
+    "fish": "Pan-Fried Sardines",
+    "meen": "Pan-Fried Sardines",
+    "மீன்": "Pan-Fried Sardines",
+    "salmon": "Baked Atlantic Salmon Fillet",
+    "sushi": "Salmon Nigiri Sushi",
+    "ramen": "Chicken Ramen Noodle Soup",
+    "noodles": "Chicken Ramen Noodle Soup",
     "dal": "Homestyle Cooked Tadka Toor Dal",
+    "paruppu": "Homestyle Cooked Tadka Toor Dal",
+    "பருப்பு": "Homestyle Cooked Tadka Toor Dal",
     "lentil": "Homestyle Cooked Tadka Toor Dal",
-    "soup": "Kollu Rasam (Tamil Horse Gram Soup)",
-    "paneer": "Paneer Bhurji with 2 Phulkas (Complete Meal)",
-    "curry": "Homestyle Cooked Rajma Masala",
+    "soup": "Kollu Rasam",
+    "rasam": "Kollu Rasam",
+    "paneer": "Paneer Bhurji with 2 Phulkas",
+    "palak paneer": "Palak Paneer",
+    "பனீர்": "Paneer Bhurji with 2 Phulkas",
+    "rajma": "Homestyle Cooked Rajma Masala",
     "chickpea": "Boiled Kala Chana Chaat",
     "chana": "Boiled Kala Chana Chaat",
-    "hummus": "Boiled Kabuli Chana with Jeera Tempering",
-    "rice": "Masoor Dal Tadka with Steamed Rice (Classic Comfort)",
+    "kollu": "Kollu Sundal",
+    "கொள்ளு": "Kollu Sundal",
+    "white rice": "Steamed White Rice",
+    "steamed rice": "Steamed White Rice",
+    "rice": "Steamed White Rice",
+    "சாதம்": "Steamed White Rice",
     "khichdi": "High-Protein Moong Dal & Rice Khichdi",
-    "dosa": "High-Protein Egg Dosa (Muttai Dosa Tamil Style)",
     "pancake": "Moong Dal Chilla with Mint Chutney",
-    "crepe": "High-Protein Andhra Pesarattu (Green Moong Dosa)",
     "tofu": "Pan-Seared Spiced Tofu Cubes",
-    "soy": "Soya Chunks Poriyal (Tamil Spiced Soya Dry Fry)",
-    "yogurt": "Fresh Homemade Curd / Dahi (Cow's Milk)",
-    "curd": "Fresh Homemade Curd / Dahi (Cow's Milk)",
-    "peanut": "Dry Roasted Peanuts (Unsalted)",
-    "nut": "Dry Roasted Peanuts (Unsalted)",
-    "porridge": "Savory Masala Oats with Tofu / Egg",
-    "oats": "Rolled Oats (Raw Dry)",
-    "bread": "Bihari Sattu Paratha with Spiced Curd",
-    "chapati": "Whole Wheat Flour (Chakki Atta - Dry)",
-    "roti": "Whole Wheat Flour (Chakki Atta - Dry)"
+    "soya": "Soya Chunks Poriyal",
+    "சோயா": "Soya Chunks Poriyal",
+    "yogurt": "Fresh Homemade Curd",
+    "curd": "Fresh Homemade Curd",
+    "தயிர்": "Fresh Homemade Curd",
+    "thayir": "Fresh Homemade Curd",
+    "peanut": "Dry Roasted Peanuts",
+    "verkadalai": "Dry Roasted Peanuts",
+    "வேர்க்கடலை": "Dry Roasted Peanuts",
+    "oats": "Oatmeal Porridge",
+    "porridge": "Oatmeal Porridge",
+    "chapati": "Whole Wheat Chapati",
+    "roti": "Whole Wheat Chapati",
+    "சப்பாத்தி": "Whole Wheat Chapati",
+    "pasta": "Whole Wheat Pasta",
+    "pizza": "Margherita Pizza",
+    "salad": "Mediterranean Greek Salad",
+    "avocado": "Avocado Whole-Wheat Toast",
+    "smoothie": "Peanut Butter Banana Milk Smoothie",
+    "banana": "Fresh Banana",
+    "apple": "Fresh Apple",
+    "broccoli": "Steamed Broccoli Florets",
+    "spinach": "Cooked Spinach",
+    "jollof": "West African Jollof Rice",
+    "couscous": "Moroccan Couscous",
+    "injera": "Ethiopian Injera",
+    "poha": "Poha",
+    "upma": "Rava Upma",
+    "ragi": "Ragi Koozh",
 }
 
-def call_huggingface_vision_api(image_bytes: bytes) -> list:
-    """Call Hugging Face Inference API for food/image classification."""
-    api_url = f"https://api-inference.huggingface.co/models/{settings.HF_VISION_MODEL}"
-    headers = {"Authorization": f"Bearer {settings.HUGGINGFACE_API_KEY}"}
-    
+
+def food_model_to_dict(food: FoodItem) -> dict:
+    return {
+        "id": food.id,
+        "name": food.name,
+        "tamil_name": food.tamil_name or "",
+        "alternative_names": food.alternative_names or "[]",
+        "regional_names": food.regional_names or "[]",
+        "region_origin": food.region_origin or "India",
+        "category": food.category,
+        "is_recipe": food.is_recipe,
+        "serving_size": food.serving_size,
+        "serving_weight_g": food.serving_weight_g,
+        "measurement_unit": food.measurement_unit or "g",
+        "weight_status": food.weight_status,
+        "dietary_type": food.dietary_type,
+        "calories": food.calories,
+        "protein": food.protein,
+        "carbs": food.carbs,
+        "fats": food.fats,
+        "fiber": food.fiber,
+        "sugar": food.sugar,
+        "added_sugar": food.added_sugar,
+        "mufa": food.mufa,
+        "pufa": food.pufa,
+        "omega3": food.omega3,
+        "omega6": food.omega6,
+        "saturated_fat": food.saturated_fat,
+        "trans_fat": food.trans_fat,
+        "cholesterol_mg": food.cholesterol_mg,
+        "sodium_mg": food.sodium_mg,
+        "potassium_mg": food.potassium_mg,
+        "calcium_mg": food.calcium_mg,
+        "iron_mg": food.iron_mg,
+        "vitamin_a_mcg": food.vitamin_a_mcg,
+        "vitamin_c_mg": food.vitamin_c_mg,
+        "vitamin_d_iu": food.vitamin_d_iu,
+        "vitamin_b12_mcg": food.vitamin_b12_mcg,
+        "magnesium_mg": food.magnesium_mg,
+        "cost_per_serving_inr": food.cost_per_serving_inr,
+        "cost_per_100g_inr": food.cost_per_100g_inr,
+        "cost_per_10g_protein_inr": food.cost_per_10g_protein_inr,
+        "prep_time_minutes": food.prep_time_minutes,
+        "cooking_time_minutes": food.cooking_time_minutes,
+        "difficulty": food.difficulty,
+        "cuisine": food.cuisine,
+        "main_ingredients": food.main_ingredients,
+        "recipe_instructions": food.recipe_instructions,
+        "budget_substitutions": food.budget_substitutions,
+        "cooking_tips": food.cooking_tips,
+        "nutrition_source": food.nutrition_source,
+        "is_verified": bool(food.is_verified),
+        "missing_nutrients_note": food.missing_nutrients_note or "",
+        "confidence_score": food.confidence_score,
+        "image_url": food.image_url or "",
+    }
+
+
+def find_food_in_db(food_query: str, db: Session) -> Tuple[Optional[dict], bool]:
+    """Find best matching food in SQLite/PostgreSQL database. Returns (food_dict, exact_or_strong_match)."""
+    q = (food_query or "").strip()
+    if not q:
+        first = db.query(FoodItem).order_by(FoodItem.id.asc()).first()
+        return (food_model_to_dict(first), False) if first else (None, False)
+
+    q_lower = q.lower()
+    # Apply synonym expansion first
+    canonical_hint = None
+    for syn_k, syn_v in sorted(FOOD_NAME_SYNONYMS.items(), key=lambda x: len(x[0]), reverse=True):
+        if syn_k == q_lower or syn_k in q_lower:
+            canonical_hint = syn_v
+            break
+
+    search_terms = [q]
+    if canonical_hint and canonical_hint.lower() != q_lower:
+        search_terms.append(canonical_hint)
+
+    for term in search_terms:
+        exact = db.query(FoodItem).filter(FoodItem.name.ilike(term)).first()
+        if exact:
+            return food_model_to_dict(exact), True
+
+    for term in search_terms:
+        like_term = f"%{term}%"
+        alias_ids = [
+            row[0]
+            for row in db.query(FoodAlias.food_item_id)
+            .filter(FoodAlias.alias_name.ilike(like_term))
+            .limit(5)
+            .all()
+        ]
+        filters = [
+            FoodItem.name.ilike(like_term),
+            FoodItem.tamil_name.ilike(like_term),
+            FoodItem.alternative_names.ilike(like_term),
+            FoodItem.regional_names.ilike(like_term),
+        ]
+        if alias_ids:
+            filters.append(FoodItem.id.in_(alias_ids))
+        match = db.query(FoodItem).filter(or_(*filters)).first()
+        if match:
+            return food_model_to_dict(match), True
+
+    # Token-level match
+    tokens = [t for t in re.split(r"[\s,;+/]+", q_lower) if len(t) >= 3]
+    for tok in tokens:
+        like_tok = f"%{tok}%"
+        match = db.query(FoodItem).filter(
+            or_(
+                FoodItem.name.ilike(like_tok),
+                FoodItem.alternative_names.ilike(like_tok),
+                FoodItem.tamil_name.ilike(like_tok),
+            )
+        ).first()
+        if match:
+            return food_model_to_dict(match), True
+
+    fallback = db.query(FoodItem).order_by(FoodItem.id.asc()).first()
+    return (food_model_to_dict(fallback), False) if fallback else (None, False)
+
+
+def _call_hf_vlm_plate_detector(image_bytes: bytes) -> Optional[List[dict]]:
+    """Use Hugging Face multimodal VLM router to detect single or multiple foods on a plate."""
+    if not settings.HUGGINGFACE_API_KEY:
+        return None
     try:
-        response = requests.post(api_url, headers=headers, data=image_bytes, timeout=12)
-        if response.status_code == 200:
-            return response.json()
-    except Exception as e:
-        print(f"Hugging Face Vision API call exception: {e}")
+        b64 = base64.b64encode(image_bytes).decode("utf-8")
+        prompt = (
+            "Identify all visible food items on this plate/image. "
+            "Reply ONLY with valid JSON array, e.g. "
+            '[{"name": "Steamed Idli", "portion_multiplier": 1.0, "confidence": 0.9}]. '
+            "Be concise and use common dish names."
+        )
+        resp = requests.post(
+            "https://router.huggingface.co/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {settings.HUGGINGFACE_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": settings.HF_VLM_MODEL,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": prompt},
+                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                        ],
+                    }
+                ],
+                "max_tokens": 220,
+                "temperature": 0.1,
+            },
+            timeout=15,
+        )
+        if resp.status_code == 200:
+            content = resp.json()["choices"][0]["message"]["content"]
+            match = re.search(r"\[[\s\S]*\]", content)
+            if match:
+                parsed = json.loads(match.group(0))
+                if isinstance(parsed, list) and parsed:
+                    return parsed
+    except Exception as exc:
+        print(f"HF VLM notice: {exc}")
+    return None
+
+
+def call_huggingface_vision_api(image_bytes: bytes) -> list:
+    """Call configured Hugging Face Vision classification model via HF Inference Router."""
+    if not settings.HUGGINGFACE_API_KEY:
+        return []
+    endpoints = [
+        f"https://router.huggingface.co/hf-inference/models/{settings.HF_VISION_MODEL}",
+        f"https://api-inference.huggingface.co/models/{settings.HF_VISION_MODEL}",
+    ]
+    headers = {"Authorization": f"Bearer {settings.HUGGINGFACE_API_KEY}", "Content-Type": "image/jpeg"}
+    for api_url in endpoints:
+        try:
+            response = requests.post(api_url, headers=headers, data=image_bytes, timeout=12)
+            if response.status_code == 200:
+                data = response.json()
+                if isinstance(data, list) and data:
+                    return data
+        except Exception as exc:
+            print(f"HF Vision endpoint notice ({api_url}): {exc}")
     return []
 
-def identify_food_from_image(image_bytes: bytes, custom_hint: str = None) -> tuple:
-    """Identify food name and confidence from image with robust fallbacks."""
+
+def _parse_multi_food_hint(hint: str) -> List[str]:
+    """Allow comma/plus/'and' separated hints for multi-food plates, e.g. 'Idli, Sambar, Boiled Egg'."""
+    parts = [p.strip() for p in re.split(r"[,+&]+|\band\b", hint, flags=re.IGNORECASE) if p.strip()]
+    return parts[:6] if parts else [hint.strip()]
+
+
+def identify_foods_from_image(
+    image_bytes: bytes,
+    db: Session,
+    custom_hint: Optional[str] = None,
+    filename: Optional[str] = None,
+) -> Tuple[List[dict], bool]:
+    """
+    Identify one or multiple foods from an image.
+    Returns (list of {'food': dict, 'confidence': float, 'multiplier': float}, needs_confirmation: bool).
+    """
+    # 1. Explicit user hint (supports multi-food plate e.g. "Idli, Sambar, Boiled Egg")
     if custom_hint and custom_hint.strip():
-        hint = custom_hint.strip().lower()
-        for key, val in FOOD_NAME_SYNONYMS.items():
-            if key in hint:
-                return val, 0.95
-        # Search direct in catalogue
-        for f in SEED_FOODS:
-            if hint in f["name"].lower():
-                return f["name"], 0.95
-        return custom_hint.title(), 0.88
+        parts = _parse_multi_food_hint(custom_hint.strip())
+        detected = []
+        any_unmatched = False
+        for p in parts:
+            food_rec, matched = find_food_in_db(p, db)
+            if food_rec:
+                detected.append({
+                    "food": food_rec,
+                    "confidence": 0.94 if matched else 0.55,
+                    "multiplier": 1.0,
+                })
+                if not matched:
+                    any_unmatched = True
+        if detected:
+            return detected, any_unmatched
 
-    # Attempt Hugging Face API call
-    results = call_huggingface_vision_api(image_bytes)
-    if isinstance(results, list) and len(results) > 0 and isinstance(results[0], dict):
-        top_label = results[0].get("label", "").lower()
-        confidence = float(results[0].get("score", 0.85))
-        
-        # Check against synonym dictionary
-        for key, food_name in FOOD_NAME_SYNONYMS.items():
-            if key in top_label:
-                return food_name, confidence
+    # 2. Hugging Face Vision-Language multi-item detection
+    vlm_items = _call_hf_vlm_plate_detector(image_bytes)
+    if vlm_items:
+        detected = []
+        any_uncertain = False
+        for item in vlm_items[:5]:
+            raw_name = str(item.get("name", "")).strip()
+            if not raw_name:
+                continue
+            food_rec, matched = find_food_in_db(raw_name, db)
+            conf = float(item.get("confidence", 0.82))
+            mult = max(0.25, min(5.0, float(item.get("portion_multiplier", 1.0))))
+            if food_rec:
+                detected.append({
+                    "food": food_rec,
+                    "confidence": conf if matched else min(conf, 0.62),
+                    "multiplier": mult,
+                })
+                if not matched or conf < 0.75:
+                    any_uncertain = True
+        if detected:
+            return detected, any_uncertain
 
-    # Intelligent image color/texture heuristic fallback if HF label is generic
+    # 3. Standard HF ViT classification endpoint
+    vit_results = call_huggingface_vision_api(image_bytes)
+    if isinstance(vit_results, list) and len(vit_results) > 0 and isinstance(vit_results[0], dict):
+        top_label = vit_results[0].get("label", "").lower()
+        confidence = float(vit_results[0].get("score", 0.80))
+        food_rec, matched = find_food_in_db(top_label, db)
+        if food_rec and matched:
+            return [{"food": food_rec, "confidence": confidence, "multiplier": 1.0}], confidence < 0.75
+
+    # 4. Filename hint check (e.g. "idli_sambar.jpg") before visual color fallback
+    if filename:
+        stem = re.sub(r"\.[a-zA-Z0-9]+$", "", filename).replace("_", " ").replace("-", " ").strip()
+        if stem and not any(generic in stem.lower() for generic in ("camera", "capture", "image", "img", "photo", "screenshot")):
+            food_rec, matched = find_food_in_db(stem, db)
+            if food_rec and matched:
+                return [{"food": food_rec, "confidence": 0.72, "multiplier": 1.0}], True
+
+    # 5. Visual color/texture heuristic fallback — clearly flagged as uncertain!
+    guessed_name = "Homestyle Cooked Tadka Toor Dal"
     try:
         image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
         image.thumbnail((100, 100))
@@ -90,24 +366,21 @@ def identify_food_from_image(image_bytes: bytes, custom_hint: str = None) -> tup
         avg_r = sum(p[0] for p in pixels) / len(pixels)
         avg_g = sum(p[1] for p in pixels) / len(pixels)
         avg_b = sum(p[2] for p in pixels) / len(pixels)
-        
-        # Yellow/Gold dominant (Dal / Dosa / Chana / Egg yolk)
-        if avg_r > 160 and avg_g > 130 and avg_b < 100:
-            return "Homestyle Cooked Tadka Toor Dal", 0.90
-        # White/Cream dominant (Paneer / Curd / Milk)
-        elif avg_r > 180 and avg_g > 180 and avg_b > 180:
-            return "Paneer Bhurji with 2 Phulkas (Complete Meal)", 0.88
-        # Green dominant (Moong Chilla / Salad)
+
+        if avg_r > 185 and avg_g > 185 and avg_b > 175:
+            guessed_name = "Steamed Idli (2 Medium Pieces)"
+        elif avg_r > 160 and avg_g > 130 and avg_b < 100:
+            guessed_name = "Plain Rice & Urad Dal Dosa (1 Crispy Crepe)"
         elif avg_g > avg_r and avg_g > avg_b:
-            return "Moong Dal Chilla with Mint Chutney", 0.91
-        # Brown / Roasted (Soya Chunks / Chicken / Kadalai curry)
+            guessed_name = "Moong Dal Chilla with Mint Chutney"
         elif avg_r > 120 and avg_g < 100 and avg_b < 80:
-            return "Soya Chunks Poriyal (Tamil Spiced Soya Dry Fry)", 0.92
+            guessed_name = "Soya Chunks Poriyal (Tamil Spiced Soya Dry Fry)"
     except Exception:
         pass
 
-    # Default fallback to classic high-protein food
-    return "Homestyle Cooked Tadka Toor Dal", 0.85
+    food_rec, _ = find_food_in_db(guessed_name, db)
+    return [{"food": food_rec, "confidence": 0.52, "multiplier": 1.0}], True
+
 
 def generate_health_report(food_data: dict, portion_multiplier: float = 1.0) -> dict:
     """Generate Green / Yellow / Red health report based on scientific nutritional thresholds."""
@@ -121,148 +394,133 @@ def generate_health_report(food_data: dict, portion_multiplier: float = 1.0) -> 
     benefits = []
     concerns = []
     status = "GREEN"
-    highlight = "Nutritious & High Protein"
+    highlight = "Nutritious & Balanced"
 
     if protein >= 15.0:
-        benefits.append(f"High Protein ({protein:.1f}g): Excellent for muscle synthesis and metabolic satiety.")
+        benefits.append(f"High Protein ({protein:.1f}g): Supports muscle repair and satiety.")
+        highlight = "High Protein Choice"
     elif protein >= 8.0:
-        benefits.append(f"Moderate Protein ({protein:.1f}g): Good contribution to daily amino acid intake.")
+        benefits.append(f"Moderate Protein ({protein:.1f}g): Contributes steadily to daily protein goals.")
 
-    if fiber >= 6.0:
-        benefits.append(f"High Dietary Fiber ({fiber:.1f}g): Promotes gut microbiome balance and blunts glycemic spikes.")
+    if fiber >= 5.0:
+        benefits.append(f"Rich in Fiber ({fiber:.1f}g): Supports digestive health and steady energy release.")
 
-    if omega3 >= 0.5:
-        benefits.append(f"Rich in Omega-3 ({omega3:.2f}g): Supports cardiovascular and joint health.")
+    if omega3 >= 0.4:
+        benefits.append(f"Good Omega-3 ({omega3:.2f}g): Supports heart and joint health.")
 
-    if sodium > 600.0:
+    if sodium > 650.0:
         status = "RED"
         highlight = "High Sodium Content"
-        concerns.append(f"High Sodium ({sodium:.0f}mg): Exceeds 25% of daily recommended sodium limit (2000mg). Keep hydration high.")
-    elif sodium > 350.0:
-        if status != "RED":
-            status = "YELLOW"
-            highlight = "Moderate Sodium"
-        concerns.append(f"Moderate Sodium ({sodium:.0f}mg): Monitor if tracking hypertensive dietary patterns.")
+        concerns.append(f"High Sodium ({sodium:.0f}mg): Keep daily sodium under 2000mg and stay hydrated.")
+    elif sodium > 380.0:
+        status = "YELLOW"
+        highlight = "Moderate Sodium"
+        concerns.append(f"Moderate Sodium ({sodium:.0f}mg): Balance with low-sodium vegetables or fruits.")
 
     if sat_fat > 8.0:
         if status != "RED":
             status = "YELLOW"
             highlight = "Elevated Saturated Fat"
-        concerns.append(f"Saturated Fat ({sat_fat:.1f}g): Enjoy within balanced daily fat targets.")
+        concerns.append(f"Saturated Fat ({sat_fat:.1f}g): Enjoy within balanced daily fat limits.")
 
-    if sugar > 15.0:
+    if sugar > 16.0:
         if status != "RED":
             status = "YELLOW"
-            highlight = "Natural/Added Sugars Present"
-        concerns.append(f"Sugars ({sugar:.1f}g): Note contribution to daily simple carbohydrate limit.")
+            highlight = "Notable Sugar Content"
+        concerns.append(f"Sugars ({sugar:.1f}g): Note contribution to daily sugar intake.")
 
     allergens = []
     name_lower = food_data.get("name", "").lower()
-    cat_lower = food_data.get("category", "").lower()
-    if "soya" in name_lower or "tofu" in name_lower or "soy" in name_lower:
+    if any(k in name_lower for k in ("soya", "tofu", "soy", "edamame")):
         allergens.append("Soy")
-    if "milk" in name_lower or "paneer" in name_lower or "curd" in name_lower or "yogurt" in name_lower:
-        allergens.append("Dairy (Lactose & Casein)")
+    if any(k in name_lower for k in ("milk", "paneer", "curd", "yogurt", "feta", "pizza", "pongal")):
+        allergens.append("Dairy (Lactose / Milk Protein)")
     if "egg" in name_lower:
-        allergens.append("Egg (Albumin & Ovalbumin)")
+        allergens.append("Egg")
     if "peanut" in name_lower:
-        allergens.append("Peanuts (Arachis)")
-    if "fish" in name_lower or "sardine" in name_lower or "mackerel" in name_lower or "nethili" in name_lower:
+        allergens.append("Peanuts")
+    if any(k in name_lower for k in ("fish", "sardine", "mackerel", "nethili", "salmon", "sushi", "rohu")):
         allergens.append("Fish & Seafood")
-    if "wheat" in name_lower or "dalia" in name_lower or "atta" in name_lower:
-        allergens.append("Gluten")
+    if any(k in name_lower for k in ("wheat", "dalia", "atta", "pasta", "pizza", "chapati", "roti", "ramen", "couscous")):
+        allergens.append("Gluten (Wheat)")
 
     explanation = (
         f"This serving provides {protein:.1f}g protein and {fiber:.1f}g fiber. "
-        + ("Contains notable good unsaturated fats. " if food_data.get('mufa', 0) > 2.0 else "")
-        + "Assessed as beneficial when part of a balanced calorie target."
+        + ("Contains beneficial unsaturated fats (MUFA/PUFA). " if (food_data.get("mufa", 0) + food_data.get("pufa", 0)) > 2.0 else "")
+        + "Nutrition values are based on reference composition tables; cooked oil/salt amounts can vary."
     )
 
     return {
         "status": status,
         "nutrient_highlight": highlight,
         "explanation": explanation,
-        "benefits": benefits if benefits else ["Balanced whole food energy source."],
-        "concerns": concerns if concerns else ["No notable nutrient concerns for normal dietary limits."],
-        "allergens": allergens if allergens else ["None identified from standard ingredient composition."]
+        "benefits": benefits or ["Balanced whole-food energy contribution."],
+        "concerns": concerns or ["No notable nutrient concerns within typical daily limits."],
+        "allergens": allergens or ["None identified from primary ingredient profile."],
     }
 
-def find_food_in_catalogue(food_name: str) -> dict:
-    """Find food record in catalogue or return nearest match."""
-    food_name_clean = food_name.lower()
-    for item in SEED_FOODS:
-        if item["name"].lower() == food_name_clean:
-            return item
-    for item in SEED_FOODS:
-        if food_name_clean in item["name"].lower() or item["name"].lower() in food_name_clean:
-            return item
-    # Return first item as fallback
-    return SEED_FOODS[0]
 
-def get_high_protein_alternatives(current_food: dict) -> list:
-    """Find budget-friendly higher protein alternatives."""
-    curr_cost = current_food.get("cost_per_serving_inr", 15.0)
+def get_high_protein_alternatives(current_food: dict, db: Session) -> list:
+    """Find budget-friendly higher protein alternatives from the database."""
     curr_prot = current_food.get("protein", 10.0)
-    
+    curr_id = current_food.get("id")
+    candidates = (
+        db.query(FoodItem)
+        .filter(FoodItem.protein > 0)
+        .order_by(FoodItem.cost_per_10g_protein_inr.asc())
+        .limit(30)
+        .all()
+    )
     alternatives = []
-    # Pick items with high protein and low cost per 10g protein
-    candidates = sorted(SEED_FOODS, key=lambda x: x.get("cost_per_10g_protein_inr", 99.0))
     for c in candidates:
-        if c["id"] != current_food.get("id") and c["protein"] >= curr_prot:
+        if c.id != curr_id and c.protein >= curr_prot:
             alternatives.append({
-                "name": c["name"],
-                "protein": c["protein"],
-                "cost_per_serving": c["cost_per_serving_inr"],
-                "saving_tip": f"Cost per 10g protein: ₹{c['cost_per_10g_protein_inr']:.2f}. Save while getting {c['protein']:.1f}g protein."
+                "name": c.name,
+                "protein": c.protein,
+                "cost_per_serving": c.cost_per_serving_inr,
+                "saving_tip": f"₹{c.cost_per_10g_protein_inr:.2f} per 10g protein • {c.protein:.1f}g protein/serving.",
             })
             if len(alternatives) >= 3:
                 break
     return alternatives
 
-def get_recommended_recipes_for_food(food_item: dict) -> list:
-    """Recommend recipes that use or complement this detected food ingredient."""
-    recipes = []
+
+def get_recommended_recipes_for_food(food_item: dict, db: Session) -> list:
+    """Recommend recipes that use or complement the detected food."""
     food_name = food_item.get("name", "").lower()
-    
-    # Filter seed foods that are recipes
-    all_recipes = [f for f in SEED_FOODS if f.get("is_recipe")]
-    
-    # Look for matching ingredient keywords
-    keywords = ["soya", "egg", "dal", "chana", "paneer", "kollu", "fish", "chicken", "oats", "sattu"]
-    matched_keyword = None
-    for kw in keywords:
-        if kw in food_name:
-            matched_keyword = kw
-            break
-            
+    all_recipes = db.query(FoodItem).filter(FoodItem.is_recipe == True).all()
+
+    keywords = ["soya", "egg", "dal", "chana", "paneer", "kollu", "fish", "chicken", "oats", "sattu", "dosa", "idli", "tofu"]
+    matched_kw = next((kw for kw in keywords if kw in food_name), None)
+
+    recipes = []
+    seen_ids = set()
     for r in all_recipes:
-        if matched_keyword and matched_keyword in r["name"].lower():
+        if matched_kw and (matched_kw in r.name.lower() or matched_kw in (r.main_ingredients or "").lower()):
+            seen_ids.add(r.id)
             recipes.append({
-                "id": r["id"],
-                "name": r["name"],
-                "protein": r["protein"],
-                "cost_inr": r["cost_per_serving_inr"],
-                "prep_time": r["prep_time_minutes"] + r["cooking_time_minutes"],
-                "cuisine": r["cuisine"],
-                "difficulty": r["difficulty"]
+                "id": r.id,
+                "name": r.name,
+                "protein": r.protein,
+                "cost_inr": r.cost_per_serving_inr,
+                "prep_time": r.prep_time_minutes + r.cooking_time_minutes,
+                "cuisine": r.cuisine,
+                "difficulty": r.difficulty,
+            })
+            if len(recipes) >= 4:
+                return recipes
+
+    for r in sorted(all_recipes, key=lambda x: x.protein, reverse=True):
+        if r.id not in seen_ids:
+            recipes.append({
+                "id": r.id,
+                "name": r.name,
+                "protein": r.protein,
+                "cost_inr": r.cost_per_serving_inr,
+                "prep_time": r.prep_time_minutes + r.cooking_time_minutes,
+                "cuisine": r.cuisine,
+                "difficulty": r.difficulty,
             })
             if len(recipes) >= 4:
                 break
-                
-    if len(recipes) < 3:
-        # Fill with top budget recipes
-        for r in all_recipes:
-            if r not in recipes:
-                recipes.append({
-                    "id": r["id"],
-                    "name": r["name"],
-                    "protein": r["protein"],
-                    "cost_inr": r["cost_per_serving_inr"],
-                    "prep_time": r["prep_time_minutes"] + r["cooking_time_minutes"],
-                    "cuisine": r["cuisine"],
-                    "difficulty": r["difficulty"]
-                })
-                if len(recipes) >= 4:
-                    break
     return recipes
-

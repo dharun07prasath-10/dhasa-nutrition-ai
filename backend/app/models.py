@@ -3,15 +3,19 @@ from sqlalchemy import Column, Integer, String, Float, Boolean, Text, DateTime, 
 from sqlalchemy.orm import relationship
 from .database import Base
 
+
 class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
-    username = Column(String(50), unique=True, index=True, nullable=False)
-    email = Column(String(100), unique=True, index=True, nullable=False)
+    username = Column(String(80), unique=True, index=True, nullable=False)
+    email = Column(String(120), unique=True, index=True, nullable=False)
     hashed_password = Column(String(255), nullable=False)
-    full_name = Column(String(100), default="Fitness Enthusiast")
-    
+    full_name = Column(String(100), default="DHASA User")
+    role = Column(String(20), default="user", nullable=False)  # user | admin
+    account_status = Column(String(20), default="active", nullable=False)  # active | suspended
+    last_login = Column(DateTime, nullable=True)
+
     # Nutrition & Budget Targets
     daily_calorie_target = Column(Float, default=2200.0)
     daily_protein_target = Column(Float, default=110.0)
@@ -19,14 +23,14 @@ class User(Base):
     daily_fat_target = Column(Float, default=60.0)
     daily_fiber_target = Column(Float, default=32.0)
     daily_budget_inr = Column(Float, default=180.0)
-    
+
     # Preferences
-    dietary_preference = Column(String(50), default="all")  # vegetarian, vegan, egg-based, non-vegetarian, all
+    dietary_preference = Column(String(50), default="all")
     preferred_cuisine = Column(String(100), default="South Indian & Tamil")
     allergies = Column(String(255), default="")
     cooking_equipment = Column(String(255), default="Stove, Pan, Pressure Cooker")
-    available_cooking_time = Column(Integer, default=30)  # minutes
-    
+    available_cooking_time = Column(Integer, default=30)
+
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     # Relationships
@@ -35,42 +39,52 @@ class User(Base):
     shopping_items = relationship("ShoppingListItem", back_populates="user", cascade="all, delete-orphan")
     daily_logs = relationship("DailyLogItem", back_populates="user", cascade="all, delete-orphan")
     scan_history = relationship("ScanHistory", back_populates="user", cascade="all, delete-orphan")
+    diet_charts = relationship("DietChart", back_populates="user", cascade="all, delete-orphan")
+    chat_messages = relationship("ChatMessage", back_populates="user", cascade="all, delete-orphan")
+
+
+class RevokedToken(Base):
+    __tablename__ = "revoked_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    jti = Column(String(120), unique=True, index=True, nullable=False)
+    revoked_at = Column(DateTime, default=datetime.datetime.utcnow)
+    expires_at = Column(DateTime, nullable=True)
 
 
 class FoodItem(Base):
     __tablename__ = "food_items"
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(150), index=True, nullable=False)
-    # Category 1 to 5:
-    # 1: Pulses and legumes
-    # 2: Soya and dairy
-    # 3: Eggs, poultry, and seafood
-    # 4: Grains, seeds, and nuts
-    # 5: Healthy, budget-friendly meal ideas
+    name = Column(String(150), unique=True, index=True, nullable=False)
+    tamil_name = Column(String(200), default="", index=True)
+    alternative_names = Column(Text, default="[]")  # JSON list
+    regional_names = Column(Text, default="[]")     # JSON list
+    region_origin = Column(String(100), default="India", index=True)
     category = Column(String(100), index=True, nullable=False)
     is_recipe = Column(Boolean, default=False)
-    
+
     # Weight and serving
-    serving_size = Column(String(100), nullable=False)  # e.g., "100g (cooked)", "40g (dry)"
+    serving_size = Column(String(100), nullable=False)
     serving_weight_g = Column(Float, default=100.0)
-    weight_status = Column(String(50), default="cooked")  # dry, raw, cooked
-    dietary_type = Column(String(50), default="vegetarian")  # vegetarian, vegan, egg-based, non-vegetarian
+    measurement_unit = Column(String(50), default="g")
+    weight_status = Column(String(50), default="cooked")
+    dietary_type = Column(String(50), default="vegetarian")
 
     # Energy & Macronutrients (per serving)
     calories = Column(Float, default=0.0)
-    protein = Column(Float, default=0.0)  # grams
-    carbs = Column(Float, default=0.0)    # grams
-    fats = Column(Float, default=0.0)     # grams
-    fiber = Column(Float, default=0.0)    # grams
-    sugar = Column(Float, default=0.0)    # grams
+    protein = Column(Float, default=0.0)
+    carbs = Column(Float, default=0.0)
+    fats = Column(Float, default=0.0)
+    fiber = Column(Float, default=0.0)
+    sugar = Column(Float, default=0.0)
     added_sugar = Column(Float, default=0.0)
 
     # Fats breakdown (grams)
-    mufa = Column(Float, default=0.0)     # monounsaturated (good fat)
-    pufa = Column(Float, default=0.0)     # polyunsaturated (good fat)
-    omega3 = Column(Float, default=0.0)   # omega-3
-    omega6 = Column(Float, default=0.0)   # omega-6
+    mufa = Column(Float, default=0.0)
+    pufa = Column(Float, default=0.0)
+    omega3 = Column(Float, default=0.0)
+    omega6 = Column(Float, default=0.0)
     saturated_fat = Column(Float, default=0.0)
     trans_fat = Column(Float, default=0.0)
 
@@ -86,29 +100,43 @@ class FoodItem(Base):
     vitamin_b12_mcg = Column(Float, default=0.0)
     magnesium_mg = Column(Float, default=0.0)
 
-    # Cost metrics in INR (₹)
+    # Cost metrics in INR
     cost_per_serving_inr = Column(Float, default=0.0)
     cost_per_100g_inr = Column(Float, default=0.0)
-    cost_per_10g_protein_inr = Column(Float, default=0.0)  # Key budget comparison metric!
+    cost_per_10g_protein_inr = Column(Float, default=0.0)
 
     # Recipe specific fields
     prep_time_minutes = Column(Integer, default=10)
     cooking_time_minutes = Column(Integer, default=15)
-    difficulty = Column(String(50), default="Easy")  # Easy, Medium, Hard
+    difficulty = Column(String(50), default="Easy")
     cuisine = Column(String(100), default="South Indian")
-    
+
     # JSON encoded strings
-    main_ingredients = Column(Text, default="[]")       # List of ingredients with qty
-    recipe_instructions = Column(Text, default="[]")    # Step by step directions
-    budget_substitutions = Column(Text, default="[]")   # Cheap alternatives
+    main_ingredients = Column(Text, default="[]")
+    recipe_instructions = Column(Text, default="[]")
+    budget_substitutions = Column(Text, default="[]")
     cooking_tips = Column(Text, default="")
-    
+
     # Provenance and verified data sources
     nutrition_source = Column(String(150), default="ICMR-NIN Indian Food Composition Tables (IFCT 2017)")
+    is_verified = Column(Boolean, default=True)
+    missing_nutrients_note = Column(String(255), default="")
     confidence_score = Column(Float, default=0.95)
-    image_url = Column(String(255), default="")
+    image_url = Column(String(500), default="")
 
     saved_by = relationship("SavedRecipe", back_populates="food_item", cascade="all, delete-orphan")
+    aliases = relationship("FoodAlias", back_populates="food_item", cascade="all, delete-orphan")
+
+
+class FoodAlias(Base):
+    __tablename__ = "food_aliases"
+
+    id = Column(Integer, primary_key=True, index=True)
+    food_item_id = Column(Integer, ForeignKey("food_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    alias_name = Column(String(180), index=True, nullable=False)
+    language = Column(String(30), default="en")  # en | ta | tanglish | regional
+
+    food_item = relationship("FoodItem", back_populates="aliases")
 
 
 class SavedRecipe(Base):
@@ -133,11 +161,44 @@ class MealPlan(Base):
     target_calories = Column(Float, default=2000.0)
     target_protein = Column(Float, default=100.0)
     daily_budget_inr = Column(Float, default=180.0)
-    plan_json = Column(Text, nullable=False)  # Full 7-day schedule with grocery items
+    plan_json = Column(Text, nullable=False)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     user = relationship("User", back_populates="meal_plans")
+
+
+class DietChart(Base):
+    __tablename__ = "diet_charts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    title = Column(String(180), default="Balanced Daily Diet Chart")
+    dietary_preference = Column(String(50), default="all")
+    region_style = Column(String(100), default="South Indian & Tamil")
+    budget_tier = Column(String(50), default="affordable")
+    target_calories = Column(Float, default=2000.0)
+    target_protein = Column(Float, default=90.0)
+    chart_json = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
+
+    user = relationship("User", back_populates="diet_charts")
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    session_id = Column(String(80), default="default", index=True)
+    role = Column(String(20), nullable=False)  # user | assistant
+    content = Column(Text, nullable=False)
+    language_detected = Column(String(30), default="en")
+    referenced_foods_json = Column(Text, default="[]")
+    created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    user = relationship("User", back_populates="chat_messages")
 
 
 class ShoppingListItem(Base):
@@ -160,13 +221,12 @@ class DailyLogItem(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    log_date = Column(String(20), index=True, nullable=False)  # YYYY-MM-DD
-    meal_type = Column(String(50), nullable=False)  # Breakfast, Lunch, Evening Snacks, Dinner
+    log_date = Column(String(20), index=True, nullable=False)
+    meal_type = Column(String(50), nullable=False)
     food_name = Column(String(150), nullable=False)
     serving_amount = Column(Float, default=1.0)
     serving_unit = Column(String(50), default="serving")
-    
-    # Consumed values
+
     calories = Column(Float, default=0.0)
     protein = Column(Float, default=0.0)
     carbs = Column(Float, default=0.0)
@@ -186,7 +246,7 @@ class DailyWaterLog(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    log_date = Column(String(20), index=True, nullable=False)  # YYYY-MM-DD
+    log_date = Column(String(20), index=True, nullable=False)
     glasses = Column(Integer, default=0)
     ml = Column(Integer, default=0)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow)
@@ -197,18 +257,27 @@ class ScanHistory(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    food_item_id = Column(Integer, nullable=True)
     identified_food = Column(String(150), nullable=False)
     confidence = Column(Float, default=0.90)
     portion_weight_g = Column(Float, default=100.0)
-    
+    serving_size_label = Column(String(100), default="100g")
+    scan_mode = Column(String(30), default="upload")
+    recognized_items_json = Column(Text, default="[]")
+    is_corrected = Column(Boolean, default=False)
+
     calories = Column(Float, default=0.0)
     protein = Column(Float, default=0.0)
     carbs = Column(Float, default=0.0)
     fats = Column(Float, default=0.0)
     fiber = Column(Float, default=0.0)
-    
+    sugar = Column(Float, default=0.0)
+    saturated_fat = Column(Float, default=0.0)
+    mufa = Column(Float, default=0.0)
+    pufa = Column(Float, default=0.0)
+    sodium_mg = Column(Float, default=0.0)
+
     uncertainty_note = Column(Text, default="Estimated from standard portion reference.")
     scanned_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     user = relationship("User", back_populates="scan_history")
-

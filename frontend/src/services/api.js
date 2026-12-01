@@ -1,4 +1,13 @@
-const BASE_URL = '/api';
+const rawApiUrl = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+const BASE_URL = rawApiUrl
+  ? rawApiUrl.endsWith('/api')
+    ? rawApiUrl
+    : `${rawApiUrl}/api`
+  : '/api';
+
+export function getApiBaseUrl() {
+  return BASE_URL;
+}
 
 function getAuthHeader() {
   const token = localStorage.getItem('ai_fitness_token');
@@ -7,20 +16,36 @@ function getAuthHeader() {
 
 async function handleResponse(response) {
   if (!response.ok) {
-    let errorMsg = 'An error occurred';
+    let errorMsg = `Request failed (${response.status})`;
     try {
       const err = await response.json();
-      errorMsg = err.detail || err.message || errorMsg;
+      if (Array.isArray(err.detail)) {
+        errorMsg = err.detail.map((d) => d.msg || JSON.stringify(d)).join(', ');
+      } else {
+        errorMsg = err.detail || err.message || errorMsg;
+      }
     } catch {
-      // fallback
+      // keep fallback status message
     }
-    throw new Error(errorMsg);
+    const error = new Error(errorMsg);
+    error.status = response.status;
+    throw error;
   }
   return response.json();
 }
 
 export const api = {
+  // Health
+  health: () => fetch(`${BASE_URL}/health`).then(handleResponse),
+
   // Auth
+  signup: (data) =>
+    fetch(`${BASE_URL}/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }).then(handleResponse),
+
   register: (data) =>
     fetch(`${BASE_URL}/auth/register`, {
       method: 'POST',
@@ -35,6 +60,12 @@ export const api = {
       body: JSON.stringify(data),
     }).then(handleResponse),
 
+  logout: () =>
+    fetch(`${BASE_URL}/auth/logout`, {
+      method: 'POST',
+      headers: { ...getAuthHeader() },
+    }).then(handleResponse),
+
   getProfile: () =>
     fetch(`${BASE_URL}/auth/me`, {
       headers: { ...getAuthHeader() },
@@ -47,10 +78,18 @@ export const api = {
       body: JSON.stringify(data),
     }).then(handleResponse),
 
-  // Foods catalogue
+  // Global Food Search & Catalogue
+  getFoodRegions: () =>
+    fetch(`${BASE_URL}/foods/meta/regions`, {
+      headers: { ...getAuthHeader() },
+    }).then(handleResponse),
+
   getFoods: (params = {}) => {
-    const qs = new URLSearchParams(params).toString();
-    return fetch(`${BASE_URL}/foods?${qs}`, {
+    const cleanParams = Object.fromEntries(
+      Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '')
+    );
+    const qs = new URLSearchParams(cleanParams).toString();
+    return fetch(`${BASE_URL}/foods${qs ? `?${qs}` : ''}`, {
       headers: { ...getAuthHeader() },
     }).then(handleResponse);
   },
@@ -117,8 +156,21 @@ export const api = {
       body: formData,
     }).then(handleResponse),
 
+  confirmPlate: (payload) =>
+    fetch(`${BASE_URL}/scanner/confirm-plate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload),
+    }).then(handleResponse),
+
   getScanHistory: () =>
     fetch(`${BASE_URL}/scanner/history`, {
+      headers: { ...getAuthHeader() },
+    }).then(handleResponse),
+
+  deleteScanHistory: (scanId) =>
+    fetch(`${BASE_URL}/scanner/history/${scanId}`, {
+      method: 'DELETE',
       headers: { ...getAuthHeader() },
     }).then(handleResponse),
 
@@ -130,7 +182,40 @@ export const api = {
       body: JSON.stringify(preferences),
     }).then(handleResponse),
 
-  // Meal Planner
+  // Diet Chart Generator
+  generateDietChart: (criteria) =>
+    fetch(`${BASE_URL}/diet-charts/generate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(criteria),
+    }).then(handleResponse),
+
+  replaceDietChartMeal: (payload) =>
+    fetch(`${BASE_URL}/diet-charts/replace-meal`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload),
+    }).then(handleResponse),
+
+  saveDietChart: (payload) =>
+    fetch(`${BASE_URL}/diet-charts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload),
+    }).then(handleResponse),
+
+  getDietCharts: () =>
+    fetch(`${BASE_URL}/diet-charts`, {
+      headers: { ...getAuthHeader() },
+    }).then(handleResponse),
+
+  deleteDietChart: (id) =>
+    fetch(`${BASE_URL}/diet-charts/${id}`, {
+      method: 'DELETE',
+      headers: { ...getAuthHeader() },
+    }).then(handleResponse),
+
+  // 7-Day Meal Planner
   generateMealPlan: (criteria) =>
     fetch(`${BASE_URL}/meal-plans/generate`, {
       method: 'POST',
@@ -223,12 +308,64 @@ export const api = {
     }).then(handleResponse);
   },
 
-  // AI Assistant Chatbot
-  assistantChat: (message) =>
+  // DHASA AI Assistant
+  assistantChat: (message, sessionId = 'default', scanContextId = null) =>
     fetch(`${BASE_URL}/assistant/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({
+        message,
+        session_id: sessionId,
+        ...(scanContextId ? { scan_context_id: scanContextId } : {}),
+      }),
+    }).then(handleResponse),
+
+  getAssistantHistory: (sessionId = 'default') =>
+    fetch(`${BASE_URL}/assistant/history?session_id=${encodeURIComponent(sessionId)}`, {
+      headers: { ...getAuthHeader() },
+    }).then(handleResponse),
+
+  clearAssistantHistory: (sessionId = 'default') =>
+    fetch(`${BASE_URL}/assistant/history?session_id=${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+      headers: { ...getAuthHeader() },
+    }).then(handleResponse),
+
+  // Admin Management
+  getAdminStats: () =>
+    fetch(`${BASE_URL}/admin/stats`, {
+      headers: { ...getAuthHeader() },
+    }).then(handleResponse),
+
+  getAdminUsers: (search = '') =>
+    fetch(`${BASE_URL}/admin/users${search ? `?search=${encodeURIComponent(search)}` : ''}`, {
+      headers: { ...getAuthHeader() },
+    }).then(handleResponse),
+
+  updateAdminUser: (userId, payload) =>
+    fetch(`${BASE_URL}/admin/users/${userId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload),
+    }).then(handleResponse),
+
+  adminCreateFood: (payload) =>
+    fetch(`${BASE_URL}/admin/foods`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload),
+    }).then(handleResponse),
+
+  adminUpdateFood: (foodId, payload) =>
+    fetch(`${BASE_URL}/admin/foods/${foodId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+      body: JSON.stringify(payload),
+    }).then(handleResponse),
+
+  adminDeleteFood: (foodId) =>
+    fetch(`${BASE_URL}/admin/foods/${foodId}`, {
+      method: 'DELETE',
+      headers: { ...getAuthHeader() },
     }).then(handleResponse),
 };
-
