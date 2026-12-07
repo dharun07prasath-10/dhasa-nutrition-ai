@@ -122,11 +122,16 @@ class FoodItemOut(BaseModel):
     potassium_mg: float
     calcium_mg: float
     iron_mg: float
+    magnesium_mg: float
+    zinc_mg: Optional[float] = None
     vitamin_a_mcg: float
+    vitamin_b_mg: Optional[float] = None
+    vitamin_b12_mcg: float
     vitamin_c_mg: float
     vitamin_d_iu: float
-    vitamin_b12_mcg: float
-    magnesium_mg: float
+    vitamin_e_mg: Optional[float] = None
+    vitamin_k_mcg: Optional[float] = None
+    water_g: Optional[float] = None
     cost_per_serving_inr: float
     cost_per_100g_inr: float
     cost_per_10g_protein_inr: float
@@ -154,7 +159,7 @@ class FoodItemCreate(BaseModel):
     alternative_names: Optional[List[str]] = []
     regional_names: Optional[List[str]] = []
     region_origin: Optional[str] = "Global"
-    category: str = "Global & Regional Meals"
+    category: str = "Other international cuisines"
     is_recipe: bool = False
     serving_size: str = "100g"
     serving_weight_g: float = 100.0
@@ -179,11 +184,16 @@ class FoodItemCreate(BaseModel):
     potassium_mg: float = 0.0
     calcium_mg: float = 0.0
     iron_mg: float = 0.0
+    magnesium_mg: float = 0.0
+    zinc_mg: Optional[float] = None
     vitamin_a_mcg: float = 0.0
+    vitamin_b_mg: Optional[float] = None
+    vitamin_b12_mcg: float = 0.0
     vitamin_c_mg: float = 0.0
     vitamin_d_iu: float = 0.0
-    vitamin_b12_mcg: float = 0.0
-    magnesium_mg: float = 0.0
+    vitamin_e_mg: Optional[float] = None
+    vitamin_k_mcg: Optional[float] = None
+    water_g: Optional[float] = None
     cost_per_serving_inr: float = 20.0
     cuisine: str = "Global"
     nutrition_source: str = "USDA FoodData Central"
@@ -214,7 +224,22 @@ class FoodItemUpdate(BaseModel):
     mufa: Optional[float] = None
     pufa: Optional[float] = None
     saturated_fat: Optional[float] = None
+    trans_fat: Optional[float] = None
+    cholesterol_mg: Optional[float] = None
     sodium_mg: Optional[float] = None
+    potassium_mg: Optional[float] = None
+    calcium_mg: Optional[float] = None
+    iron_mg: Optional[float] = None
+    magnesium_mg: Optional[float] = None
+    zinc_mg: Optional[float] = None
+    vitamin_a_mcg: Optional[float] = None
+    vitamin_b_mg: Optional[float] = None
+    vitamin_b12_mcg: Optional[float] = None
+    vitamin_c_mg: Optional[float] = None
+    vitamin_d_iu: Optional[float] = None
+    vitamin_e_mg: Optional[float] = None
+    vitamin_k_mcg: Optional[float] = None
+    water_g: Optional[float] = None
     cost_per_serving_inr: Optional[float] = None
     cuisine: Optional[str] = None
     nutrition_source: Optional[str] = None
@@ -318,16 +343,16 @@ class MealPlanResponse(BaseModel):
 
 # ==================== AI DIET CHART GENERATOR ====================
 class DietChartGenerateRequest(BaseModel):
-    dietary_preference: str = "all"  # all | vegetarian | vegan | egg-based | non-vegetarian
+    dietary_preference: str = "all"
     region_style: str = "South Indian & Tamil"
-    budget_tier: str = "affordable"  # affordable | balanced | flexible
+    budget_tier: str = "affordable"
     target_calories: float = 2000.0
     target_protein: float = 90.0
     allergies: Optional[List[str]] = []
 
 
 class DietChartSlot(BaseModel):
-    slot: str  # Breakfast | Lunch | Evening Snacks | Dinner
+    slot: str
     food_id: Optional[int] = None
     name: str
     tamil_name: str = ""
@@ -492,11 +517,13 @@ class RecognizedPlateItem(BaseModel):
     food_id: Optional[int] = None
     name: str
     tamil_name: str = ""
+    category: str = "General"
     image_url: str = ""
     confidence: float
     portion_multiplier: float = 1.0
     estimated_weight_g: float
     serving_label: str
+    preparation_style: str = "cooked"
     calories: float
     protein: float
     carbs: float
@@ -515,7 +542,10 @@ class ScannerResult(BaseModel):
     food_id: Optional[int] = None
     identified_food: str
     tamil_name: str = ""
+    food_category: str = "General"
     food_image_url: str = ""
+    preparation_style: str = "cooked"
+    is_verified: bool = True
     confidence: float
     needs_confirmation: bool = False
     is_multi_food_plate: bool = False
@@ -542,11 +572,17 @@ class ScannerResult(BaseModel):
     potassium_mg: float
     calcium_mg: float
     iron_mg: float
+    magnesium_mg: float
+    zinc_mg: Optional[float] = None
     vitamin_a_mcg: float
+    vitamin_b_mg: Optional[float] = None
+    vitamin_b12_mcg: float
     vitamin_c_mg: float
     vitamin_d_iu: float
-    vitamin_b12_mcg: float
-    magnesium_mg: float
+    vitamin_e_mg: Optional[float] = None
+    vitamin_k_mcg: Optional[float] = None
+    water_g: Optional[float] = None
+    per_100g: Dict[str, Optional[float]] = {}
     health_assessment: FoodHealthReport
     portion_options: List[PortionOption]
     uncertainty_note: str
@@ -559,6 +595,7 @@ class ScannerResult(BaseModel):
 class MultiPlateItemInput(BaseModel):
     food_name: str
     portion_multiplier: float = 1.0
+    preparation_style: Optional[str] = None
 
 
 class MultiScanConfirmRequest(BaseModel):

@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 from ..config import settings
 from ..models import FoodItem, FoodAlias
 
-# Map common vision labels / Tanglish / Tamil words to canonical database search terms
 FOOD_NAME_SYNONYMS = {
     "idli": "Steamed Idli",
     "இட்லி": "Steamed Idli",
@@ -42,7 +41,10 @@ FOOD_NAME_SYNONYMS = {
     "salmon": "Baked Atlantic Salmon Fillet",
     "sushi": "Salmon Nigiri Sushi",
     "ramen": "Chicken Ramen Noodle Soup",
-    "noodles": "Chicken Ramen Noodle Soup",
+    "noodles": "Vegetable Hakka Noodles",
+    "hakka noodles": "Vegetable Hakka Noodles",
+    "momos": "Steamed Chicken Dumplings / Momos",
+    "dumplings": "Steamed Chicken Dumplings / Momos",
     "dal": "Homestyle Cooked Tadka Toor Dal",
     "paruppu": "Homestyle Cooked Tadka Toor Dal",
     "பருப்பு": "Homestyle Cooked Tadka Toor Dal",
@@ -57,6 +59,7 @@ FOOD_NAME_SYNONYMS = {
     "chana": "Boiled Kala Chana Chaat",
     "kollu": "Kollu Sundal",
     "கொள்ளு": "Kollu Sundal",
+    "brown rice": "Cooked Brown Rice",
     "white rice": "Steamed White Rice",
     "steamed rice": "Steamed White Rice",
     "rice": "Steamed White Rice",
@@ -73,26 +76,43 @@ FOOD_NAME_SYNONYMS = {
     "peanut": "Dry Roasted Peanuts",
     "verkadalai": "Dry Roasted Peanuts",
     "வேர்க்கடலை": "Dry Roasted Peanuts",
-    "oats": "Oatmeal Porridge",
-    "porridge": "Oatmeal Porridge",
+    "almonds": "Raw Almonds",
+    "almond": "Raw Almonds",
+    "badam": "Raw Almonds",
+    "பாதாம்": "Raw Almonds",
+    "dates": "Medjool Dates",
+    "raisins": "Seedless Raisins",
+    "oats": "Rolled Oats",
+    "porridge": "Ragi Koozh",
+    "bread": "Whole Wheat Sandwich Bread",
     "chapati": "Whole Wheat Chapati",
     "roti": "Whole Wheat Chapati",
     "சப்பாத்தி": "Whole Wheat Chapati",
     "pasta": "Whole Wheat Pasta",
     "pizza": "Margherita Pizza",
+    "burger": "Classic Vegetable Burger",
+    "fries": "French Fries",
     "salad": "Mediterranean Greek Salad",
     "avocado": "Avocado Whole-Wheat Toast",
     "smoothie": "Peanut Butter Banana Milk Smoothie",
+    "coffee": "South Indian Filter Coffee",
+    "tea": "Unsweetened Brewed Green Tea",
+    "coconut water": "Fresh Tender Coconut Water",
     "banana": "Fresh Banana",
     "apple": "Fresh Apple",
     "broccoli": "Steamed Broccoli Florets",
     "spinach": "Cooked Spinach",
+    "keerai": "Cooked Spinach",
     "jollof": "West African Jollof Rice",
     "couscous": "Moroccan Couscous",
     "injera": "Ethiopian Injera",
+    "bibimbap": "Korean Bibimbap",
+    "kimchi": "Kimchi",
     "poha": "Poha",
     "upma": "Rava Upma",
     "ragi": "Ragi Koozh",
+    "makhana": "Roasted Makhana",
+    "cornflakes": "Unsweetened Cornflakes Cereal",
 }
 
 
@@ -129,11 +149,16 @@ def food_model_to_dict(food: FoodItem) -> dict:
         "potassium_mg": food.potassium_mg,
         "calcium_mg": food.calcium_mg,
         "iron_mg": food.iron_mg,
+        "magnesium_mg": food.magnesium_mg,
+        "zinc_mg": food.zinc_mg,
         "vitamin_a_mcg": food.vitamin_a_mcg,
+        "vitamin_b_mg": food.vitamin_b_mg,
+        "vitamin_b12_mcg": food.vitamin_b12_mcg,
         "vitamin_c_mg": food.vitamin_c_mg,
         "vitamin_d_iu": food.vitamin_d_iu,
-        "vitamin_b12_mcg": food.vitamin_b12_mcg,
-        "magnesium_mg": food.magnesium_mg,
+        "vitamin_e_mg": food.vitamin_e_mg,
+        "vitamin_k_mcg": food.vitamin_k_mcg,
+        "water_g": food.water_g,
         "cost_per_serving_inr": food.cost_per_serving_inr,
         "cost_per_100g_inr": food.cost_per_100g_inr,
         "cost_per_10g_protein_inr": food.cost_per_10g_protein_inr,
@@ -153,15 +178,18 @@ def food_model_to_dict(food: FoodItem) -> dict:
     }
 
 
-def find_food_in_db(food_query: str, db: Session) -> Tuple[Optional[dict], bool]:
-    """Find best matching food in SQLite/PostgreSQL database. Returns (food_dict, exact_or_strong_match)."""
+def find_food_in_db(
+    food_query: str,
+    db: Session,
+    preparation_style: Optional[str] = None,
+) -> Tuple[Optional[dict], bool]:
+    """Find best matching food in DB, optionally preferring raw/cooked/fried/processed variations."""
     q = (food_query or "").strip()
     if not q:
         first = db.query(FoodItem).order_by(FoodItem.id.asc()).first()
         return (food_model_to_dict(first), False) if first else (None, False)
 
     q_lower = q.lower()
-    # Apply synonym expansion first
     canonical_hint = None
     for syn_k, syn_v in sorted(FOOD_NAME_SYNONYMS.items(), key=lambda x: len(x[0]), reverse=True):
         if syn_k == q_lower or syn_k in q_lower:
@@ -172,52 +200,67 @@ def find_food_in_db(food_query: str, db: Session) -> Tuple[Optional[dict], bool]
     if canonical_hint and canonical_hint.lower() != q_lower:
         search_terms.append(canonical_hint)
 
+    candidates: List[FoodItem] = []
     for term in search_terms:
-        exact = db.query(FoodItem).filter(FoodItem.name.ilike(term)).first()
+        exact = db.query(FoodItem).filter(FoodItem.name.ilike(term)).all()
         if exact:
-            return food_model_to_dict(exact), True
+            candidates.extend(exact)
+            break
 
-    for term in search_terms:
-        like_term = f"%{term}%"
-        alias_ids = [
-            row[0]
-            for row in db.query(FoodAlias.food_item_id)
-            .filter(FoodAlias.alias_name.ilike(like_term))
-            .limit(5)
-            .all()
-        ]
-        filters = [
-            FoodItem.name.ilike(like_term),
-            FoodItem.tamil_name.ilike(like_term),
-            FoodItem.alternative_names.ilike(like_term),
-            FoodItem.regional_names.ilike(like_term),
-        ]
-        if alias_ids:
-            filters.append(FoodItem.id.in_(alias_ids))
-        match = db.query(FoodItem).filter(or_(*filters)).first()
-        if match:
-            return food_model_to_dict(match), True
+    if not candidates:
+        for term in search_terms:
+            like_term = f"%{term}%"
+            alias_ids = [
+                row[0]
+                for row in db.query(FoodAlias.food_item_id)
+                .filter(FoodAlias.alias_name.ilike(like_term))
+                .limit(6)
+                .all()
+            ]
+            filters = [
+                FoodItem.name.ilike(like_term),
+                FoodItem.tamil_name.ilike(like_term),
+                FoodItem.alternative_names.ilike(like_term),
+                FoodItem.regional_names.ilike(like_term),
+            ]
+            if alias_ids:
+                filters.append(FoodItem.id.in_(alias_ids))
+            matches = db.query(FoodItem).filter(or_(*filters)).limit(6).all()
+            if matches:
+                candidates.extend(matches)
+                break
 
-    # Token-level match
-    tokens = [t for t in re.split(r"[\s,;+/]+", q_lower) if len(t) >= 3]
-    for tok in tokens:
-        like_tok = f"%{tok}%"
-        match = db.query(FoodItem).filter(
-            or_(
-                FoodItem.name.ilike(like_tok),
-                FoodItem.alternative_names.ilike(like_tok),
-                FoodItem.tamil_name.ilike(like_tok),
+    if not candidates:
+        tokens = [t for t in re.split(r"[\s,;+/]+", q_lower) if len(t) >= 3]
+        for tok in tokens:
+            like_tok = f"%{tok}%"
+            matches = db.query(FoodItem).filter(
+                or_(
+                    FoodItem.name.ilike(like_tok),
+                    FoodItem.alternative_names.ilike(like_tok),
+                    FoodItem.tamil_name.ilike(like_tok),
+                )
+            ).limit(6).all()
+            if matches:
+                candidates.extend(matches)
+                break
+
+    if candidates:
+        if preparation_style:
+            prep_l = preparation_style.strip().lower()
+            prep_match = next(
+                (c for c in candidates if (c.weight_status or "").lower() == prep_l or prep_l in c.name.lower()),
+                None,
             )
-        ).first()
-        if match:
-            return food_model_to_dict(match), True
+            if prep_match:
+                return food_model_to_dict(prep_match), True
+        return food_model_to_dict(candidates[0]), True
 
     fallback = db.query(FoodItem).order_by(FoodItem.id.asc()).first()
     return (food_model_to_dict(fallback), False) if fallback else (None, False)
 
 
 def _call_hf_vlm_plate_detector(image_bytes: bytes) -> Optional[List[dict]]:
-    """Use Hugging Face multimodal VLM router to detect single or multiple foods on a plate."""
     if not settings.HUGGINGFACE_API_KEY:
         return None
     try:
@@ -263,7 +306,6 @@ def _call_hf_vlm_plate_detector(image_bytes: bytes) -> Optional[List[dict]]:
 
 
 def call_huggingface_vision_api(image_bytes: bytes) -> list:
-    """Call configured Hugging Face Vision classification model via HF Inference Router."""
     if not settings.HUGGINGFACE_API_KEY:
         return []
     endpoints = [
@@ -284,7 +326,6 @@ def call_huggingface_vision_api(image_bytes: bytes) -> list:
 
 
 def _parse_multi_food_hint(hint: str) -> List[str]:
-    """Allow comma/plus/'and' separated hints for multi-food plates, e.g. 'Idli, Sambar, Boiled Egg'."""
     parts = [p.strip() for p in re.split(r"[,+&]+|\band\b", hint, flags=re.IGNORECASE) if p.strip()]
     return parts[:6] if parts else [hint.strip()]
 
@@ -294,22 +335,18 @@ def identify_foods_from_image(
     db: Session,
     custom_hint: Optional[str] = None,
     filename: Optional[str] = None,
+    preparation_style: Optional[str] = None,
 ) -> Tuple[List[dict], bool]:
-    """
-    Identify one or multiple foods from an image.
-    Returns (list of {'food': dict, 'confidence': float, 'multiplier': float}, needs_confirmation: bool).
-    """
-    # 1. Explicit user hint (supports multi-food plate e.g. "Idli, Sambar, Boiled Egg")
     if custom_hint and custom_hint.strip():
         parts = _parse_multi_food_hint(custom_hint.strip())
         detected = []
         any_unmatched = False
         for p in parts:
-            food_rec, matched = find_food_in_db(p, db)
+            food_rec, matched = find_food_in_db(p, db, preparation_style=preparation_style)
             if food_rec:
                 detected.append({
                     "food": food_rec,
-                    "confidence": 0.94 if matched else 0.55,
+                    "confidence": 0.94 if matched else 0.45,
                     "multiplier": 1.0,
                 })
                 if not matched:
@@ -317,7 +354,6 @@ def identify_foods_from_image(
         if detected:
             return detected, any_unmatched
 
-    # 2. Hugging Face Vision-Language multi-item detection
     vlm_items = _call_hf_vlm_plate_detector(image_bytes)
     if vlm_items:
         detected = []
@@ -326,13 +362,13 @@ def identify_foods_from_image(
             raw_name = str(item.get("name", "")).strip()
             if not raw_name:
                 continue
-            food_rec, matched = find_food_in_db(raw_name, db)
+            food_rec, matched = find_food_in_db(raw_name, db, preparation_style=preparation_style)
             conf = float(item.get("confidence", 0.82))
             mult = max(0.25, min(5.0, float(item.get("portion_multiplier", 1.0))))
             if food_rec:
                 detected.append({
                     "food": food_rec,
-                    "confidence": conf if matched else min(conf, 0.62),
+                    "confidence": conf if matched else min(conf, 0.58),
                     "multiplier": mult,
                 })
                 if not matched or conf < 0.75:
@@ -340,24 +376,21 @@ def identify_foods_from_image(
         if detected:
             return detected, any_uncertain
 
-    # 3. Standard HF ViT classification endpoint
     vit_results = call_huggingface_vision_api(image_bytes)
     if isinstance(vit_results, list) and len(vit_results) > 0 and isinstance(vit_results[0], dict):
         top_label = vit_results[0].get("label", "").lower()
         confidence = float(vit_results[0].get("score", 0.80))
-        food_rec, matched = find_food_in_db(top_label, db)
+        food_rec, matched = find_food_in_db(top_label, db, preparation_style=preparation_style)
         if food_rec and matched:
             return [{"food": food_rec, "confidence": confidence, "multiplier": 1.0}], confidence < 0.75
 
-    # 4. Filename hint check (e.g. "idli_sambar.jpg") before visual color fallback
     if filename:
         stem = re.sub(r"\.[a-zA-Z0-9]+$", "", filename).replace("_", " ").replace("-", " ").strip()
-        if stem and not any(generic in stem.lower() for generic in ("camera", "capture", "image", "img", "photo", "screenshot")):
-            food_rec, matched = find_food_in_db(stem, db)
+        if stem and not any(g in stem.lower() for g in ("camera", "capture", "image", "img", "photo", "screenshot", "plate")):
+            food_rec, matched = find_food_in_db(stem, db, preparation_style=preparation_style)
             if food_rec and matched:
-                return [{"food": food_rec, "confidence": 0.72, "multiplier": 1.0}], True
+                return [{"food": food_rec, "confidence": 0.70, "multiplier": 1.0}], True
 
-    # 5. Visual color/texture heuristic fallback — clearly flagged as uncertain!
     guessed_name = "Homestyle Cooked Tadka Toor Dal"
     try:
         image = Image.open(io.BytesIO(image_bytes)).convert("RGB")
@@ -366,7 +399,6 @@ def identify_foods_from_image(
         avg_r = sum(p[0] for p in pixels) / len(pixels)
         avg_g = sum(p[1] for p in pixels) / len(pixels)
         avg_b = sum(p[2] for p in pixels) / len(pixels)
-
         if avg_r > 185 and avg_g > 185 and avg_b > 175:
             guessed_name = "Steamed Idli (2 Medium Pieces)"
         elif avg_r > 160 and avg_g > 130 and avg_b < 100:
@@ -378,18 +410,17 @@ def identify_foods_from_image(
     except Exception:
         pass
 
-    food_rec, _ = find_food_in_db(guessed_name, db)
-    return [{"food": food_rec, "confidence": 0.52, "multiplier": 1.0}], True
+    food_rec, _ = find_food_in_db(guessed_name, db, preparation_style=preparation_style)
+    return [{"food": food_rec, "confidence": 0.48, "multiplier": 1.0}], True
 
 
 def generate_health_report(food_data: dict, portion_multiplier: float = 1.0) -> dict:
-    """Generate Green / Yellow / Red health report based on scientific nutritional thresholds."""
-    protein = food_data.get("protein", 0) * portion_multiplier
-    sodium = food_data.get("sodium_mg", 0) * portion_multiplier
-    sat_fat = food_data.get("saturated_fat", 0) * portion_multiplier
-    sugar = food_data.get("sugar", 0) * portion_multiplier
-    fiber = food_data.get("fiber", 0) * portion_multiplier
-    omega3 = food_data.get("omega3", 0) * portion_multiplier
+    protein = (food_data.get("protein") or 0) * portion_multiplier
+    sodium = (food_data.get("sodium_mg") or 0) * portion_multiplier
+    sat_fat = (food_data.get("saturated_fat") or 0) * portion_multiplier
+    sugar = (food_data.get("sugar") or 0) * portion_multiplier
+    fiber = (food_data.get("fiber") or 0) * portion_multiplier
+    omega3 = (food_data.get("omega3") or 0) * portion_multiplier
 
     benefits = []
     concerns = []
@@ -430,24 +461,24 @@ def generate_health_report(food_data: dict, portion_multiplier: float = 1.0) -> 
         concerns.append(f"Sugars ({sugar:.1f}g): Note contribution to daily sugar intake.")
 
     allergens = []
-    name_lower = food_data.get("name", "").lower()
+    name_lower = (food_data.get("name") or "").lower()
     if any(k in name_lower for k in ("soya", "tofu", "soy", "edamame")):
         allergens.append("Soy")
     if any(k in name_lower for k in ("milk", "paneer", "curd", "yogurt", "feta", "pizza", "pongal")):
         allergens.append("Dairy (Lactose / Milk Protein)")
     if "egg" in name_lower:
         allergens.append("Egg")
-    if "peanut" in name_lower:
-        allergens.append("Peanuts")
+    if any(k in name_lower for k in ("peanut", "almond")):
+        allergens.append("Nuts / Peanuts")
     if any(k in name_lower for k in ("fish", "sardine", "mackerel", "nethili", "salmon", "sushi", "rohu")):
         allergens.append("Fish & Seafood")
-    if any(k in name_lower for k in ("wheat", "dalia", "atta", "pasta", "pizza", "chapati", "roti", "ramen", "couscous")):
+    if any(k in name_lower for k in ("wheat", "dalia", "atta", "pasta", "pizza", "chapati", "roti", "ramen", "couscous", "bread")):
         allergens.append("Gluten (Wheat)")
 
     explanation = (
         f"This serving provides {protein:.1f}g protein and {fiber:.1f}g fiber. "
-        + ("Contains beneficial unsaturated fats (MUFA/PUFA). " if (food_data.get("mufa", 0) + food_data.get("pufa", 0)) > 2.0 else "")
-        + "Nutrition values are based on reference composition tables; cooked oil/salt amounts can vary."
+        + ("Contains beneficial unsaturated fats (MUFA/PUFA). " if ((food_data.get("mufa") or 0) + (food_data.get("pufa") or 0)) > 2.0 else "")
+        + "Nutrition values come from verified food composition databases or ingredient estimates."
     )
 
     return {
@@ -461,7 +492,6 @@ def generate_health_report(food_data: dict, portion_multiplier: float = 1.0) -> 
 
 
 def get_high_protein_alternatives(current_food: dict, db: Session) -> list:
-    """Find budget-friendly higher protein alternatives from the database."""
     curr_prot = current_food.get("protein", 10.0)
     curr_id = current_food.get("id")
     candidates = (
@@ -486,10 +516,8 @@ def get_high_protein_alternatives(current_food: dict, db: Session) -> list:
 
 
 def get_recommended_recipes_for_food(food_item: dict, db: Session) -> list:
-    """Recommend recipes that use or complement the detected food."""
-    food_name = food_item.get("name", "").lower()
+    food_name = (food_item.get("name") or "").lower()
     all_recipes = db.query(FoodItem).filter(FoodItem.is_recipe == True).all()
-
     keywords = ["soya", "egg", "dal", "chana", "paneer", "kollu", "fish", "chicken", "oats", "sattu", "dosa", "idli", "tofu"]
     matched_kw = next((kw for kw in keywords if kw in food_name), None)
 

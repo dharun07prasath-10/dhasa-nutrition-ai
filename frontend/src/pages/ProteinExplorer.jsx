@@ -358,17 +358,39 @@ export default function ProteinExplorer({ onSelectRecipe }) {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">Calories: <strong>{inspectFood.calories} kcal</strong></div>
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">Protein: <strong>{inspectFood.protein}g</strong></div>
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">Carbohydrates: <strong>{inspectFood.carbs}g</strong></div>
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">Fiber: <strong>{inspectFood.fiber}g</strong></div>
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">Total Fat: <strong>{inspectFood.fats}g</strong></div>
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">Saturated Fat: <strong>{inspectFood.saturated_fat}g</strong></div>
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">Unsaturated Fat (MUFA+PUFA): <strong>{(inspectFood.mufa + inspectFood.pufa).toFixed(2)}g</strong></div>
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">Sugar: <strong>{inspectFood.sugar}g</strong></div>
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">Sodium: <strong>{inspectFood.sodium_mg} mg</strong></div>
-              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">Calcium / Iron: <strong>{inspectFood.calcium_mg}mg / {inspectFood.iron_mg}mg</strong></div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+              {[
+                ['Calories', `${inspectFood.calories} kcal`],
+                ['Protein', `${inspectFood.protein} g`],
+                ['Carbohydrates', `${inspectFood.carbs} g`],
+                ['Dietary Fiber', `${inspectFood.fiber} g`],
+                ['Total Sugar', `${inspectFood.sugar} g`],
+                ['Total Fat', `${inspectFood.fats} g`],
+                ['Saturated Fat', `${inspectFood.saturated_fat} g`],
+                ['Trans Fat', `${inspectFood.trans_fat ?? 0} g`],
+                ['MUFA', `${inspectFood.mufa} g`],
+                ['PUFA', `${inspectFood.pufa} g`],
+                ['Cholesterol', `${inspectFood.cholesterol_mg ?? 0} mg`],
+                ['Sodium', `${inspectFood.sodium_mg} mg`],
+                ['Potassium', `${inspectFood.potassium_mg ?? 0} mg`],
+                ['Calcium', `${inspectFood.calcium_mg} mg`],
+                ['Iron', `${inspectFood.iron_mg} mg`],
+                ['Magnesium', `${inspectFood.magnesium_mg ?? 0} mg`],
+                ['Zinc', inspectFood.zinc_mg != null ? `${inspectFood.zinc_mg} mg` : 'Data unavailable'],
+                ['Vitamin A', `${inspectFood.vitamin_a_mcg ?? 0} mcg`],
+                ['Vitamin B', inspectFood.vitamin_b_mg != null ? `${inspectFood.vitamin_b_mg} mg` : 'Data unavailable'],
+                ['Vitamin B12', `${inspectFood.vitamin_b12_mcg ?? 0} mcg`],
+                ['Vitamin C', `${inspectFood.vitamin_c_mg ?? 0} mg`],
+                ['Vitamin D', `${inspectFood.vitamin_d_iu ?? 0} IU`],
+                ['Vitamin E', inspectFood.vitamin_e_mg != null ? `${inspectFood.vitamin_e_mg} mg` : 'Data unavailable'],
+                ['Vitamin K', inspectFood.vitamin_k_mcg != null ? `${inspectFood.vitamin_k_mcg} mcg` : 'Data unavailable'],
+                ['Water Content', inspectFood.water_g != null ? `${inspectFood.water_g} g` : 'Data unavailable'],
+              ].map(([label, val]) => (
+                <div key={label} className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800">
+                  <span className="text-[10px] text-slate-400 uppercase block font-bold">{label}</span>
+                  <strong className={val === 'Data unavailable' ? 'text-slate-400 italic font-medium' : ''}>{val}</strong>
+                </div>
+              ))}
             </div>
 
             <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-xs space-y-1">

@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import DhasaLogo from '../components/DhasaLogo';
-import { Lock, Mail, User, ArrowRight, AlertCircle, Eye, EyeOff, ShieldCheck } from 'lucide-react';
+import { Lock, Mail, User, ArrowRight, AlertCircle, Eye, EyeOff, ShieldCheck, PlayCircle } from 'lucide-react';
 
-export default function AuthPage() {
+export default function AuthPage({ onReplayIntro }) {
   const { login, signup } = useAuth();
   const [mode, setMode] = useState('login'); // 'login' | 'signup'
   const [fullName, setFullName] = useState('');
@@ -59,9 +59,21 @@ export default function AuthPage() {
             </div>
           </div>
 
-          <div className="mt-6 pt-4 border-t border-slate-800/80 flex items-center gap-2 text-xs text-emerald-400 font-semibold">
-            <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>Persistent cloud account access across all your devices</span>
+          <div className="mt-6 pt-4 border-t border-slate-800/80 flex items-center justify-between gap-2 text-xs text-emerald-400 font-semibold">
+            <span className="inline-flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>Persistent cloud account access</span>
+            </span>
+            {onReplayIntro && (
+              <button
+                type="button"
+                onClick={onReplayIntro}
+                className="inline-flex items-center gap-1 text-slate-400 hover:text-white text-[11px] font-bold"
+              >
+                <PlayCircle className="w-3.5 h-3.5" />
+                <span>Intro</span>
+              </button>
+            )}
           </div>
         </div>
 

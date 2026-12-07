@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import { useAuth } from './context/AuthContext';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
+import IntroAnimation from './components/IntroAnimation';
 import AuthPage from './pages/AuthPage';
 import Dashboard from './pages/Dashboard';
 import FoodScanner from './pages/FoodScanner';
@@ -20,10 +21,30 @@ import AdminDashboard from './pages/AdminDashboard';
 
 export default function App() {
   const { user, loading } = useAuth();
-  const [activeTab, setActiveTab] = useState('dashboard');
+  const [showIntro, setShowIntro] = useState(() => {
+    try {
+      return !sessionStorage.getItem('dhasa_intro_seen');
+    } catch {
+      return true;
+    }
+  });
+  const [activeTab, setActiveTab] = useState('scanner'); // Food Scanner as primary user focus
   const [selectedRecipeId, setSelectedRecipeId] = useState(83);
   const [assistantScanContextId, setAssistantScanContextId] = useState(null);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+
+  const handleIntroComplete = useCallback(() => {
+    try {
+      sessionStorage.setItem('dhasa_intro_seen', '1');
+    } catch {
+      // ignore storage failure
+    }
+    setShowIntro(false);
+  }, []);
+
+  const handleReplayIntro = useCallback(() => {
+    setShowIntro(true);
+  }, []);
 
   const handleSelectRecipe = (id) => {
     setSelectedRecipeId(id);
@@ -37,7 +58,7 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center gap-4">
+      <div className="min-h-screen bg-[#04070d] text-white flex flex-col items-center justify-center gap-4">
         <div className="w-10 h-10 border-4 border-brand-500 border-t-transparent rounded-full animate-spin" />
         <p className="text-xs font-bold text-slate-400">Connecting to DHASA AI...</p>
       </div>
@@ -45,7 +66,10 @@ export default function App() {
   }
 
   if (!user) {
-    return <AuthPage />;
+    if (showIntro) {
+      return <IntroAnimation onComplete={handleIntroComplete} />;
+    }
+    return <AuthPage onReplayIntro={handleReplayIntro} />;
   }
 
   return (
@@ -66,16 +90,16 @@ export default function App() {
         />
 
         <main className="flex-1 lg:pl-64 p-4 sm:p-6 lg:p-8 overflow-y-auto">
-          {activeTab === 'dashboard' && (
-            <Dashboard setActiveTab={setActiveTab} onSelectRecipe={handleSelectRecipe} />
-          )}
-
           {activeTab === 'scanner' && (
             <FoodScanner
               setActiveTab={setActiveTab}
               onSelectRecipe={handleSelectRecipe}
               onAskAssistant={handleAskAssistantAboutScan}
             />
+          )}
+
+          {activeTab === 'dashboard' && (
+            <Dashboard setActiveTab={setActiveTab} onSelectRecipe={handleSelectRecipe} />
           )}
 
           {activeTab === 'explorer' && (

@@ -112,6 +112,9 @@ def startup_db_seed():
                     existing.image_url = item["image_url"]
                 if not existing.missing_nutrients_note and item.get("missing_nutrients_note"):
                     existing.missing_nutrients_note = item["missing_nutrients_note"]
+                for col in ("zinc_mg", "vitamin_b_mg", "vitamin_e_mg", "vitamin_k_mcg", "water_g"):
+                    if getattr(existing, col, None) is None and item.get(col) is not None:
+                        setattr(existing, col, item[col])
                 target_food = existing
             else:
                 create_data = {k: v for k, v in item.items() if k != "id"}

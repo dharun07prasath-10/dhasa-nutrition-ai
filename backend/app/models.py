@@ -68,7 +68,7 @@ class FoodItem(Base):
     serving_size = Column(String(100), nullable=False)
     serving_weight_g = Column(Float, default=100.0)
     measurement_unit = Column(String(50), default="g")
-    weight_status = Column(String(50), default="cooked")
+    weight_status = Column(String(50), default="cooked")  # raw | cooked | fried | processed | dry
     dietary_type = Column(String(50), default="vegetarian")
 
     # Energy & Macronutrients (per serving)
@@ -88,17 +88,22 @@ class FoodItem(Base):
     saturated_fat = Column(Float, default=0.0)
     trans_fat = Column(Float, default=0.0)
 
-    # Micronutrients per serving
+    # Micronutrients & Water per serving (nullable fields indicate Data unavailable when None)
     cholesterol_mg = Column(Float, default=0.0)
     sodium_mg = Column(Float, default=0.0)
     potassium_mg = Column(Float, default=0.0)
     calcium_mg = Column(Float, default=0.0)
     iron_mg = Column(Float, default=0.0)
+    magnesium_mg = Column(Float, default=0.0)
+    zinc_mg = Column(Float, nullable=True)
     vitamin_a_mcg = Column(Float, default=0.0)
+    vitamin_b_mg = Column(Float, nullable=True)
+    vitamin_b12_mcg = Column(Float, default=0.0)
     vitamin_c_mg = Column(Float, default=0.0)
     vitamin_d_iu = Column(Float, default=0.0)
-    vitamin_b12_mcg = Column(Float, default=0.0)
-    magnesium_mg = Column(Float, default=0.0)
+    vitamin_e_mg = Column(Float, nullable=True)
+    vitamin_k_mcg = Column(Float, nullable=True)
+    water_g = Column(Float, nullable=True)
 
     # Cost metrics in INR
     cost_per_serving_inr = Column(Float, default=0.0)
@@ -122,7 +127,7 @@ class FoodItem(Base):
     is_verified = Column(Boolean, default=True)
     missing_nutrients_note = Column(String(255), default="")
     confidence_score = Column(Float, default=0.95)
-    image_url = Column(String(500), default="")
+    image_url = Column(Text, default="")
 
     saved_by = relationship("SavedRecipe", back_populates="food_item", cascade="all, delete-orphan")
     aliases = relationship("FoodAlias", back_populates="food_item", cascade="all, delete-orphan")
@@ -134,7 +139,7 @@ class FoodAlias(Base):
     id = Column(Integer, primary_key=True, index=True)
     food_item_id = Column(Integer, ForeignKey("food_items.id", ondelete="CASCADE"), nullable=False, index=True)
     alias_name = Column(String(180), index=True, nullable=False)
-    language = Column(String(30), default="en")  # en | ta | tanglish | regional
+    language = Column(String(30), default="en")
 
     food_item = relationship("FoodItem", back_populates="aliases")
 
@@ -192,7 +197,7 @@ class ChatMessage(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     session_id = Column(String(80), default="default", index=True)
-    role = Column(String(20), nullable=False)  # user | assistant
+    role = Column(String(20), nullable=False)
     content = Column(Text, nullable=False)
     language_detected = Column(String(30), default="en")
     referenced_foods_json = Column(Text, default="[]")
@@ -259,10 +264,12 @@ class ScanHistory(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     food_item_id = Column(Integer, nullable=True)
     identified_food = Column(String(150), nullable=False)
+    food_category = Column(String(100), default="General")
     confidence = Column(Float, default=0.90)
     portion_weight_g = Column(Float, default=100.0)
     serving_size_label = Column(String(100), default="100g")
     scan_mode = Column(String(30), default="upload")
+    scan_status = Column(String(20), default="success")  # success | uncertain | failed
     recognized_items_json = Column(Text, default="[]")
     is_corrected = Column(Boolean, default=False)
 
@@ -278,6 +285,6 @@ class ScanHistory(Base):
     sodium_mg = Column(Float, default=0.0)
 
     uncertainty_note = Column(Text, default="Estimated from standard portion reference.")
-    scanned_at = Column(DateTime, default=datetime.datetime.utcnow)
+    scanned_at = Column(DateTime, default=datetime.datetime.utcnow, index=True)
 
     user = relationship("User", back_populates="scan_history")

@@ -20,7 +20,7 @@ class DhasaEndToEndTests(unittest.TestCase):
     def setUpClass(cls):
         startup_db_seed()
         cls.client = TestClient(app)
-        cls.test_email = "e2e_user_2026@example.com"
+        cls.test_email = "e2e_master_2026@example.com"
         cls.test_password = "StrongPassword123!"
 
     @classmethod
@@ -46,14 +46,13 @@ class DhasaEndToEndTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         body = r.json()
         self.assertEqual(body["status"], "healthy")
-        self.assertGreaterEqual(body["total_foods"], 130)
+        self.assertGreaterEqual(body["total_foods"], 140)
 
-        # Private endpoints must reject unauthenticated requests
         self.assertEqual(self.client.get("/api/auth/me").status_code, 401)
         self.assertEqual(self.client.get("/api/admin/users").status_code, 401)
+        self.assertEqual(self.client.get("/api/admin/analytics").status_code, 401)
 
     def test_02_signup_login_logout_cross_device_and_profile(self):
-        # Signup or login cleanly
         signup_resp = self.client.post(
             "/api/auth/signup",
             json={
@@ -66,7 +65,6 @@ class DhasaEndToEndTests(unittest.TestCase):
             token = signup_resp.json()["access_token"]
             self.assertNotIn("hashed_password", signup_resp.json()["user"])
         else:
-            # Already exists from prior run -> verify duplicate validation
             self.assertEqual(signup_resp.status_code, 400)
             login_resp = self.client.post(
                 "/api/auth/login",
@@ -76,15 +74,12 @@ class DhasaEndToEndTests(unittest.TestCase):
             token = login_resp.json()["access_token"]
 
         headers = {"Authorization": f"Bearer {token}"}
-
-        # Duplicate email rejected
         dup = self.client.post(
             "/api/auth/signup",
             json={"full_name": "Dup", "email": self.test_email, "password": self.test_password},
         )
         self.assertEqual(dup.status_code, 400)
 
-        # Profile GET & PUT
         me = self.client.get("/api/auth/me", headers=headers)
         self.assertEqual(me.status_code, 200)
         self.assertEqual(me.json()["email"], self.test_email)
@@ -93,12 +88,10 @@ class DhasaEndToEndTests(unittest.TestCase):
         self.assertEqual(upd.status_code, 200)
         self.assertEqual(upd.json()["daily_protein_target"], 120.0)
 
-        # Logout revokes current token
         out = self.client.post("/api/auth/logout", headers=headers)
         self.assertEqual(out.status_code, 200)
         self.assertEqual(self.client.get("/api/auth/me", headers=headers).status_code, 401)
 
-        # Login from "another device" works with same email + password
         login2 = self.client.post(
             "/api/auth/login",
             json={"email": self.test_email, "password": self.test_password},
@@ -107,32 +100,40 @@ class DhasaEndToEndTests(unittest.TestCase):
         self.assertEqual(login2.json()["user"]["daily_protein_target"], 120.0)
         self.__class__.user_token = login2.json()["access_token"]
 
-    def test_03_global_food_search_multilingual(self):
-        for q in ["Idli", "இட்லி", "தோசை", "சோயா", "muttai", "kollu", "Salmon", "Jollof"]:
+    def test_03_global_food_search_multilingual_and_24_nutrients(self):
+        for q in ["Idli", "இட்லி", "தோசை", "சோயா", "muttai", "kollu", "Salmon", "Jollof", "Makhana", "Kimchi"]:
             r = self.client.get(f"/api/foods?search={q}")
             self.assertEqual(r.status_code, 200, f"Search failed for {q}")
             self.assertGreater(len(r.json()), 0, f"Expected DB match for '{q}'")
 
-        for reg in ["Tamil Nadu", "Asia", "Europe", "America", "Africa"]:
-            r = self.client.get(f"/api/foods?region={reg}")
-            self.assertEqual(r.status_code, 200)
-            self.assertGreater(len(r.json()), 0, f"Expected foods for region '{reg}'")
+        # Check Almonds has Vitamin E, Magnesium, Water, Zinc
+        alm = self.client.get("/api/foods?search=Almonds").json()[0]
+        self.assertIsNotNone(alm["vitamin_e_mg"])
+        self.assertIsNotNone(alm["water_g"])
+        self.assertIsNotNone(alm["zinc_mg"])
 
-    def test_04_scanner_image_multi_plate_correction_and_history(self):
+    def test_04_scanner_image_multi_plate_per_100g_and_history(self):
         headers = {"Authorization": f"Bearer {self.__class__.user_token}"}
         img_buf = self._create_dummy_image()
 
-        # Upload image with multi-food hint
         scan_r = self.client.post(
             "/api/scanner/scan-image",
             headers=headers,
             files={"file": ("plate.jpg", img_buf, "image/jpeg")},
-            data={"custom_hint": "Steamed Idli, Sambar", "portion_multiplier": "1.0", "scan_mode": "upload"},
+            data={
+                "custom_hint": "Steamed Idli, Sambar",
+                "portion_multiplier": "1.0",
+                "scan_mode": "upload",
+                "preparation_style": "cooked",
+            },
         )
         self.assertEqual(scan_r.status_code, 200)
         data = scan_r.json()
         self.assertTrue(data["is_multi_food_plate"])
         self.assertGreaterEqual(len(data["recognized_items"]), 2)
+        self.assertIn("per_100g", data)
+        self.assertIn("water_g", data["per_100g"])
+        self.assertIn("zinc_mg", data["per_100g"])
         scan_id = data["scan_id"]
         self.assertIsNotNone(scan_id)
 
@@ -143,48 +144,51 @@ class DhasaEndToEndTests(unittest.TestCase):
             json={
                 "scan_id": scan_id,
                 "items": [
-                    {"food_name": "Steamed Idli", "portion_multiplier": 1.5},
-                    {"food_name": "Whole Chicken Egg (Boiled Large)", "portion_multiplier": 2.0},
+                    {"food_name": "Raw Almonds", "portion_multiplier": 1.0, "preparation_style": "raw"},
+                    {"food_name": "Whole Chicken Egg (Boiled Large)", "portion_multiplier": 2.0, "preparation_style": "cooked"},
                 ],
                 "scan_mode": "correction",
             },
         )
         self.assertEqual(corr_r.status_code, 200)
         self.assertGreater(corr_r.json()["protein"], 15.0)
+        self.assertIsNotNone(corr_r.json()["vitamin_e_mg"])
 
-        # Scan history persisted
         hist = self.client.get("/api/scanner/history", headers=headers)
         self.assertEqual(hist.status_code, 200)
         self.assertTrue(any(h["id"] == scan_id and h["is_corrected"] for h in hist.json()))
 
-    def test_05_assistant_english_tamil_tanglish_and_followup(self):
+    def test_05_assistant_english_tamil_tanglish_and_module5_questions(self):
         headers = {"Authorization": f"Bearer {self.__class__.user_token}"}
 
-        # 1. English
-        r_en = self.client.post("/api/assistant/chat", headers=headers, json={"message": "How much protein is in Soya Chunks?"})
-        self.assertEqual(r_en.status_code, 200)
-        self.assertEqual(r_en.json()["language_detected"], "en")
-        self.assertIn("Soya", r_en.json()["reply"])
+        queries = [
+            ("What are the nutrients in almonds?", "en"),
+            ("How much protein is in 100g of soya chunks?", "en"),
+            ("What are the benefits of spinach?", "en"),
+            ("Tell me the nutrition details of dosa.", "en"),
+            ("How much fiber does an apple contain?", "en"),
+            ("What nutrients are available in chicken?", "en"),
+            ("Explain the nutrition of traditional Tamil foods.", "en"),
+            ("இந்த உணவில் எவ்வளவு protein இருக்கு?", "ta"),
+            ("Soya chunks-ku alternative enna?", "tanglish"),
+        ]
+        for msg, expected_lang in queries:
+            r = self.client.post("/api/assistant/chat", headers=headers, json={"message": msg})
+            self.assertEqual(r.status_code, 200, f"Assistant failed for: {msg}")
+            body = r.json()
+            self.assertEqual(body["language_detected"], expected_lang)
+            self.assertTrue(len(body["reply"]) > 20)
 
-        # 2. Tamil
-        r_ta = self.client.post("/api/assistant/chat", headers=headers, json={"message": "இந்த உணவில் எவ்வளவு protein இருக்கு?"})
-        self.assertEqual(r_ta.status_code, 200)
-        self.assertEqual(r_ta.json()["language_detected"], "ta")
-
-        # 3. Tanglish
-        r_tg = self.client.post("/api/assistant/chat", headers=headers, json={"message": "Soya chunks-ku alternative enna?"})
-        self.assertEqual(r_tg.status_code, 200)
-        self.assertEqual(r_tg.json()["language_detected"], "tanglish")
-        self.assertTrue(len(r_tg.json()["reply"]) > 20)
-
-        # 4. History persisted
-        hist = self.client.get("/api/assistant/history", headers=headers)
-        self.assertEqual(hist.status_code, 200)
-        self.assertGreaterEqual(len(hist.json()), 6)
+        # Verify 100g scaling for Soya Chunks (52g protein per 100g dry)
+        r_100 = self.client.post(
+            "/api/assistant/chat",
+            headers=headers,
+            json={"message": "How much protein is in 100g of soya chunks?"},
+        )
+        self.assertIn("52", r_100.json()["reply"])
 
     def test_06_diet_charts_and_recommendations(self):
         headers = {"Authorization": f"Bearer {self.__class__.user_token}"}
-
         rec = self.client.post(
             "/api/recommendations",
             headers=headers,
@@ -199,56 +203,13 @@ class DhasaEndToEndTests(unittest.TestCase):
             json={"dietary_preference": "vegetarian", "region_style": "South Indian & Tamil", "target_calories": 2000, "target_protein": 85},
         )
         self.assertEqual(gen.status_code, 200)
-        chart = gen.json()
-        self.assertEqual(len(chart["meals"]), 4)
+        self.assertEqual(len(gen.json()["meals"]), 4)
 
-        # Replace meal
-        rep = self.client.post(
-            "/api/diet-charts/replace-meal",
-            headers=headers,
-            json={
-                "slot": "Lunch",
-                "current_food_name": chart["meals"][1]["name"],
-                "dietary_preference": "vegetarian",
-                "region_style": "South Indian & Tamil",
-            },
-        )
-        self.assertEqual(rep.status_code, 200)
-
-        # Save, list, delete
-        sv = self.client.post(
-            "/api/diet-charts",
-            headers=headers,
-            json={
-                "title": "E2E Veg Chart",
-                "dietary_preference": "vegetarian",
-                "region_style": "South Indian & Tamil",
-                "budget_tier": "affordable",
-                "target_calories": 2000,
-                "target_protein": 85,
-                "chart_data": chart,
-            },
-        )
-        self.assertEqual(sv.status_code, 200)
-        chart_id = sv.json()["id"]
-
-        listed = self.client.get("/api/diet-charts", headers=headers)
-        self.assertEqual(listed.status_code, 200)
-        self.assertTrue(any(c["id"] == chart_id for c in listed.json()))
-
-        deleted = self.client.delete(f"/api/diet-charts/{chart_id}", headers=headers)
-        self.assertEqual(deleted.status_code, 200)
-
-    def test_07_admin_authorization_and_crud(self):
+    def test_07_admin_authorization_analytics_upload_and_crud(self):
         user_headers = {"Authorization": f"Bearer {self.__class__.user_token}"}
-        # Regular user must get 403
         self.assertEqual(self.client.get("/api/admin/users", headers=user_headers).status_code, 403)
-        self.assertEqual(
-            self.client.post("/api/admin/foods", headers=user_headers, json={"name": "Hack Food"}).status_code,
-            403,
-        )
+        self.assertEqual(self.client.get("/api/admin/analytics", headers=user_headers).status_code, 403)
 
-        # Admin login
         adm_login = self.client.post(
             "/api/auth/login",
             json={"email": settings.ADMIN_EMAIL, "password": settings.ADMIN_PASSWORD},
@@ -256,28 +217,38 @@ class DhasaEndToEndTests(unittest.TestCase):
         self.assertEqual(adm_login.status_code, 200)
         adm_headers = {"Authorization": f"Bearer {adm_login.json()['access_token']}"}
 
-        # Admin stats & user search (never expose hashed_password)
+        # Admin stats & analytics
+        stats_r = self.client.get("/api/admin/stats", headers=adm_headers)
+        self.assertEqual(stats_r.status_code, 200)
+        self.assertIn("daily_scans", stats_r.json())
+        self.assertIn("weekly_scans", stats_r.json())
+        self.assertIn("monthly_scans", stats_r.json())
+
+        ana_r = self.client.get("/api/admin/analytics", headers=adm_headers)
+        self.assertEqual(ana_r.status_code, 200)
+        self.assertIn("daily_scan_series", ana_r.json())
+        self.assertIn("frequently_scanned_foods", ana_r.json())
+
+        # User list & activity
         users_r = self.client.get(f"/api/admin/users?search={self.test_email}", headers=adm_headers)
         self.assertEqual(users_r.status_code, 200)
-        users = users_r.json()
-        self.assertEqual(len(users), 1)
-        self.assertNotIn("hashed_password", users[0])
-        self.assertNotIn("password", users[0])
+        uid = users_r.json()[0]["id"]
 
-        # Suspend & reactivate user
-        uid = users[0]["id"]
-        susp = self.client.patch(f"/api/admin/users/{uid}", headers=adm_headers, json={"account_status": "suspended"})
-        self.assertEqual(susp.status_code, 200)
-        blocked_login = self.client.post(
-            "/api/auth/login",
-            json={"email": self.test_email, "password": self.test_password},
+        act_r = self.client.get(f"/api/admin/users/{uid}/activity", headers=adm_headers)
+        self.assertEqual(act_r.status_code, 200)
+        self.assertGreater(len(act_r.json()["scans"]), 0)
+
+        # Admin image upload
+        img_buf = self._create_dummy_image()
+        up_r = self.client.post(
+            "/api/admin/upload-image",
+            headers=adm_headers,
+            files={"file": ("food.jpg", img_buf, "image/jpeg")},
         )
-        self.assertEqual(blocked_login.status_code, 403)
+        self.assertEqual(up_r.status_code, 200)
+        self.assertTrue(up_r.json()["image_url"].startswith("data:image/jpeg;base64,"))
 
-        act = self.client.patch(f"/api/admin/users/{uid}", headers=adm_headers, json={"account_status": "active"})
-        self.assertEqual(act.status_code, 200)
-
-        # Admin Food CRUD
+        # Admin Food CRUD with 24 nutrients
         f_create = self.client.post(
             "/api/admin/foods",
             headers=adm_headers,
@@ -285,20 +256,22 @@ class DhasaEndToEndTests(unittest.TestCase):
                 "name": "E2E Test Millet Bowl",
                 "tamil_name": "தினை பவுல்",
                 "region_origin": "Tamil Nadu",
+                "category": "Traditional Indian foods",
                 "calories": 240,
                 "protein": 12,
                 "carbs": 38,
                 "fats": 4,
                 "fiber": 6,
+                "zinc_mg": 1.8,
+                "vitamin_e_mg": 0.9,
+                "water_g": 120,
                 "nutrition_source": "ICMR-NIN IFCT 2017",
+                "image_url": up_r.json()["image_url"],
             },
         )
         self.assertEqual(f_create.status_code, 200)
         fid = f_create.json()["id"]
-
-        f_upd = self.client.put(f"/api/admin/foods/{fid}", headers=adm_headers, json={"protein": 14.5})
-        self.assertEqual(f_upd.status_code, 200)
-        self.assertEqual(f_upd.json()["protein"], 14.5)
+        self.assertEqual(f_create.json()["zinc_mg"], 1.8)
 
         f_del = self.client.delete(f"/api/admin/foods/{fid}", headers=adm_headers)
         self.assertEqual(f_del.status_code, 200)

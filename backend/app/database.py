@@ -24,7 +24,7 @@ def get_db():
 
 
 def run_safe_migrations():
-    """Safely add new columns to existing tables without dropping existing user or food data."""
+    """Safely add new columns to existing tables without dropping existing user, food, or scan data."""
     inspector = inspect(engine)
     existing_tables = inspector.get_table_names()
 
@@ -42,6 +42,11 @@ def run_safe_migrations():
             "measurement_unit": "VARCHAR(50) DEFAULT 'g'",
             "is_verified": "BOOLEAN DEFAULT 1",
             "missing_nutrients_note": "VARCHAR(255) DEFAULT ''",
+            "zinc_mg": "FLOAT",
+            "vitamin_b_mg": "FLOAT",
+            "vitamin_e_mg": "FLOAT",
+            "vitamin_k_mcg": "FLOAT",
+            "water_g": "FLOAT",
         },
         "scan_history": {
             "food_item_id": "INTEGER",
@@ -54,6 +59,8 @@ def run_safe_migrations():
             "pufa": "FLOAT DEFAULT 0.0",
             "sodium_mg": "FLOAT DEFAULT 0.0",
             "is_corrected": "BOOLEAN DEFAULT 0",
+            "scan_status": "VARCHAR(20) DEFAULT 'success'",
+            "food_category": "VARCHAR(100) DEFAULT 'General'",
         },
     }
 

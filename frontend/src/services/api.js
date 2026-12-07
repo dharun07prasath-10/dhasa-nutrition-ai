@@ -337,10 +337,40 @@ export const api = {
       headers: { ...getAuthHeader() },
     }).then(handleResponse),
 
-  getAdminUsers: (search = '') =>
-    fetch(`${BASE_URL}/admin/users${search ? `?search=${encodeURIComponent(search)}` : ''}`, {
+  getAdminAnalytics: () =>
+    fetch(`${BASE_URL}/admin/analytics`, {
       headers: { ...getAuthHeader() },
     }).then(handleResponse),
+
+  getAdminUsers: (paramsOrSearch = '') => {
+    let qs = '';
+    if (typeof paramsOrSearch === 'string') {
+      qs = paramsOrSearch ? `search=${encodeURIComponent(paramsOrSearch)}` : '';
+    } else if (paramsOrSearch && typeof paramsOrSearch === 'object') {
+      const clean = Object.fromEntries(
+        Object.entries(paramsOrSearch).filter(([, v]) => v !== undefined && v !== null && v !== '')
+      );
+      qs = new URLSearchParams(clean).toString();
+    }
+    return fetch(`${BASE_URL}/admin/users${qs ? `?${qs}` : ''}`, {
+      headers: { ...getAuthHeader() },
+    }).then(handleResponse);
+  },
+
+  getAdminUserActivity: (userId) =>
+    fetch(`${BASE_URL}/admin/users/${userId}/activity`, {
+      headers: { ...getAuthHeader() },
+    }).then(handleResponse),
+
+  adminUploadImage: (file) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return fetch(`${BASE_URL}/admin/upload-image`, {
+      method: 'POST',
+      headers: { ...getAuthHeader() },
+      body: fd,
+    }).then(handleResponse);
+  },
 
   updateAdminUser: (userId, payload) =>
     fetch(`${BASE_URL}/admin/users/${userId}`, {

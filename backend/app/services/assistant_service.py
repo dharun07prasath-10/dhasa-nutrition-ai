@@ -18,6 +18,7 @@ TANGLISH_MARKERS = {
 
 TAMIL_FOOD_TRANS = {
     "உணவு": "",
+    "உணவுகள்": "",
     "புரதம்": "protein",
     "கலோரி": "calories",
     "இட்லி": "idli",
@@ -34,15 +35,16 @@ TAMIL_FOOD_TRANS = {
     "கொள்ளு": "kollu",
     "ராகி": "ragi",
     "வேர்க்கடலை": "peanut",
+    "பாதாம்": "almonds",
     "சப்பாத்தி": "chapati",
     "பொங்கல்": "pongal",
     "சாம்பார்": "sambar",
     "பிரியாணி": "biryani",
     "ஓட்ஸ்": "oats",
     "பால்": "milk",
-    "பாதாம்": "almonds",
     "வாழைப்பழம்": "banana",
     "ஆப்பிள்": "apple",
+    "கீரை": "spinach",
 }
 
 TANGLISH_FOOD_MAP = {
@@ -66,13 +68,13 @@ TANGLISH_FOOD_MAP = {
     "aval": "poha",
     "keerai": "spinach",
     "badam": "almonds",
+    "almond": "almonds",
     "vazhaipazham": "banana",
     "sarkaraivalli": "sweet potato",
 }
 
 
 def detect_language_style(text: str) -> str:
-    """Detect whether the user is writing in Tamil script ('ta'), Tanglish ('tanglish'), or English ('en')."""
     if re.search(r"[\u0B80-\u0BFF]", text):
         return "ta"
     words = set(re.findall(r"[a-zA-Z]+", text.lower()))
@@ -83,6 +85,15 @@ def detect_language_style(text: str) -> str:
     ):
         return "tanglish"
     return "en"
+
+
+def _extract_requested_grams(message: str) -> Optional[float]:
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(?:g|grams|gram)\b", message.lower())
+    if m:
+        val = float(m.group(1))
+        if 1.0 <= val <= 2000.0:
+            return val
+    return None
 
 
 def _extract_search_terms(message: str) -> List[str]:
@@ -100,14 +111,15 @@ def _extract_search_terms(message: str) -> List[str]:
             terms.append(tg_word)
             terms.append(en_word)
 
-    # Extract meaningful English/Tanglish tokens
     stop_words = {
-        "how", "much", "what", "which", "this", "that", "food", "there", "have", "with", "from",
+        "how", "much", "what", "which", "this", "that", "food", "foods", "there", "have", "with", "from",
         "about", "tell", "give", "best", "good", "high", "protein", "calories", "calorie", "carb",
         "carbs", "fat", "fats", "fiber", "budget", "cheap", "alternative", "alternatives", "replace",
         "intha", "inda", "enna", "evlo", "irukku", "iruku", "epdi", "sollunga", "konjam", "nalla",
         "saapadu", "compare", "better", "healthy", "please", "should", "need", "want", "daily",
         "chart", "meal", "plan", "lunch", "dinner", "breakfast", "snack", "snacks", "than",
+        "nutrients", "nutrient", "nutrition", "details", "benefits", "explain", "contain", "contains",
+        "available", "traditional", "grams", "gram", "many", "does",
     }
     raw_tokens = re.findall(r"[a-zA-Z]{3,}", msg_lower)
     for tok in raw_tokens:
@@ -118,10 +130,34 @@ def _extract_search_terms(message: str) -> List[str]:
 
 
 def retrieve_matching_foods(message: str, db: Session, limit: int = 5) -> List[FoodItem]:
-    """Retrieve matching food items from the database using English, Tamil, and Tanglish aliases."""
+    msg_l = message.lower()
+
+    # Special handling for traditional Tamil foods overview
+    if any(k in msg_l or k in message for k in ("traditional tamil", "tamil food", "tamil foods", "தமிழ் உணவு")):
+        tamil_foods = (
+            db.query(FoodItem)
+            .filter(
+                or_(
+                    FoodItem.region_origin.ilike("%Tamil%"),
+                    FoodItem.cuisine.ilike("%Tamil%"),
+                )
+            )
+            .limit(6)
+            .all()
+        )
+        if tamil_foods:
+            return tamil_foods
+
     terms = _extract_search_terms(message)
     found: List[FoodItem] = []
     seen_ids = set()
+
+    # Exact/strong matches first (e.g. "soya chunks" -> dry soya chunks when grams asked)
+    if "soya" in msg_l and "chunk" in msg_l:
+        soya = db.query(FoodItem).filter(FoodItem.name.ilike("%Soya Chunks (Dry Raw%")).first()
+        if soya:
+            found.append(soya)
+            seen_ids.add(soya.id)
 
     for term in terms:
         like_term = f"%{term}%"
@@ -166,13 +202,28 @@ def _get_recent_scan_context(user: User, db: Session, scan_context_id: Optional[
     )
 
 
-def _format_food_fact_line(f: FoodItem) -> str:
+def _fmt_opt(val: Optional[float], unit: str, factor: float = 1.0, decimals: int = 1) -> str:
+    if val is None:
+        return "Data unavailable"
+    scaled = round(val * factor, decimals)
+    return f"{scaled}{unit}"
+
+
+def _format_food_fact_line(f: FoodItem, requested_g: Optional[float] = None) -> str:
     tamil = f" ({f.tamil_name})" if f.tamil_name else ""
+    factor = (requested_g / max(f.serving_weight_g, 1.0)) if requested_g else 1.0
+    serving_desc = f"{requested_g:.0f}g (scaled from {f.serving_size})" if requested_g else f.serving_size
     return (
-        f"- {f.name}{tamil} [{f.region_origin} | {f.dietary_type}] — "
-        f"Serving: {f.serving_size} | Calories: {f.calories} kcal, Protein: {f.protein}g, "
-        f"Carbs: {f.carbs}g, Fat: {f.fats}g (Sat: {f.saturated_fat}g, MUFA+PUFA: {round(f.mufa + f.pufa, 1)}g), "
-        f"Fiber: {f.fiber}g, Cost: ₹{f.cost_per_serving_inr} | Source: {f.nutrition_source}"
+        f"- {f.name}{tamil} [{f.region_origin} | {f.category}] — "
+        f"Serving: {serving_desc} | Calories: {round(f.calories*factor,1)} kcal, Protein: {round(f.protein*factor,1)}g, "
+        f"Carbs: {round(f.carbs*factor,1)}g, Fiber: {round(f.fiber*factor,1)}g, Sugar: {round(f.sugar*factor,1)}g, "
+        f"Fat: {round(f.fats*factor,1)}g (Sat: {round(f.saturated_fat*factor,1)}g, MUFA: {round(f.mufa*factor,1)}g, PUFA: {round(f.pufa*factor,1)}g, Trans: {round(f.trans_fat*factor,2)}g), "
+        f"Sodium: {round(f.sodium_mg*factor,0)}mg, Potassium: {round(f.potassium_mg*factor,0)}mg, Calcium: {round(f.calcium_mg*factor,0)}mg, "
+        f"Iron: {round(f.iron_mg*factor,1)}mg, Magnesium: {round(f.magnesium_mg*factor,0)}mg, "
+        f"Zinc: {_fmt_opt(f.zinc_mg, 'mg', factor)}, Vit A: {round(f.vitamin_a_mcg*factor,0)}mcg, "
+        f"Vit B: {_fmt_opt(f.vitamin_b_mg, 'mg', factor)}, Vit C: {round(f.vitamin_c_mg*factor,1)}mg, "
+        f"Vit D: {round(f.vitamin_d_iu*factor,0)}IU, Vit E: {_fmt_opt(f.vitamin_e_mg, 'mg', factor)}, "
+        f"Vit K: {_fmt_opt(f.vitamin_k_mcg, 'mcg', factor)}, Water: {_fmt_opt(f.water_g, 'g', factor)} | Source: {f.nutrition_source}"
     )
 
 
@@ -183,17 +234,18 @@ def _call_hf_llm(
     rag_foods: List[FoodItem],
     recent_scan: Optional[ScanHistory],
     history_rows: List[ChatMessage],
+    requested_g: Optional[float] = None,
 ) -> Optional[str]:
     if not settings.HUGGINGFACE_API_KEY:
         return None
 
     lang_instruction = {
         "ta": "Respond naturally in Tamil script (தமிழ்) mixed with clear nutrition numbers/units (g, kcal, mg). Match the user's Tamil style.",
-        "tanglish": "Respond in natural, friendly Tanglish (Tamil written in English letters, e.g., 'Intha food-la ... irukku') with clear nutrition numbers.",
+        "tanglish": "Respond in natural, friendly Tanglish (Tamil written in English letters) with clear nutrition numbers.",
         "en": "Respond in clear, concise, practical English.",
     }.get(lang, "Respond clearly.")
 
-    db_context_lines = [_format_food_fact_line(f) for f in rag_foods]
+    db_context_lines = [_format_food_fact_line(f, requested_g) for f in rag_foods]
     if recent_scan:
         db_context_lines.append(
             f"- [User's Latest Scanned Food]: {recent_scan.identified_food} ({recent_scan.serving_size_label}) — "
@@ -204,15 +256,14 @@ def _call_hf_llm(
     context_block = "\n".join(db_context_lines) if db_context_lines else "No specific database match was retrieved for this query."
 
     system_prompt = (
-        "You are DHASA AI, a helpful, evidence-based global & Tamil/Indian nutrition assistant. "
+        "You are DHASA AI, a specialized global & Tamil/Indian food and nutrition assistant. "
         f"{lang_instruction} "
-        f"User profile: Name={user.full_name}, Dietary preference={user.dietary_preference}, "
-        f"Target={user.daily_protein_target}g protein & {user.daily_calorie_target} kcal/day, Budget=₹{user.daily_budget_inr}/day. "
+        f"User profile: Name={user.full_name}, Dietary preference={user.dietary_preference}. "
         "STRICT RULES:\n"
-        "1. NEVER fabricate or guess exact nutrition numbers. Use ONLY the verified database context below.\n"
-        "2. If a food is not in the provided database context, clearly state that exact values are not in the verified database right now and ask the user to search/add it or clarify the dish.\n"
+        "1. NEVER fabricate or guess nutrition numbers. Use ONLY the verified database context below.\n"
+        "2. For any nutrient marked 'Data unavailable', explicitly say 'Data unavailable'.\n"
         "3. Do NOT claim any fine-tuning or custom model training.\n"
-        "4. Avoid extreme crash diets or unsafe restrictions; promote balanced, affordable whole foods.\n\n"
+        "4. Never return unrelated answers to food-related questions.\n\n"
         f"VERIFIED DATABASE CONTEXT:\n{context_block}"
     )
 
@@ -231,8 +282,8 @@ def _call_hf_llm(
             json={
                 "model": settings.HF_CHAT_MODEL,
                 "messages": messages,
-                "max_tokens": 420,
-                "temperature": 0.3,
+                "max_tokens": 450,
+                "temperature": 0.25,
             },
             timeout=15,
         )
@@ -254,29 +305,23 @@ def _synthesize_rag_reply(
     recent_scan: Optional[ScanHistory],
     history_rows: List[ChatMessage],
     db: Session,
+    requested_g: Optional[float] = None,
 ) -> Tuple[str, str]:
-    """Deterministic multilingual RAG responder backed strictly by database records."""
     msg_l = message.lower()
 
-    # Check if user is asking about "this food" / "intha food" / "இந்த உணவு" / follow-up
     refers_to_scan = any(
         k in msg_l or k in message
         for k in ("this food", "scanned", "my scan", "intha food", "ithula", "இந்த உணவு", "இந்த சாப்பாடு")
     )
-
-    # Check if asking for affordable alternatives / substitutions
     asks_alternative = any(
         k in msg_l or k in message
         for k in ("alternative", "substitute", "swap", "replace", "instead", "badhila", "மாற்று", "பதிலாக")
     )
-
-    # Check if asking for protein/fiber recommendations generally
     asks_recommendations = any(
         k in msg_l or k in message
         for k in ("protein", "புரதம்", "fiber", "budget", "cheap", "recommend", "suggest", "சொல்லுங்க", "sollunga", "veg")
     )
 
-    # Follow-up lookup if no food matched directly in this turn
     if not rag_foods and not refers_to_scan and history_rows:
         for prev in reversed(history_rows):
             try:
@@ -289,7 +334,6 @@ def _synthesize_rag_reply(
                     rag_foods = db.query(FoodItem).filter(FoodItem.id.in_(ids)).all()
                     break
 
-    # 1. User asked about scanned food
     if refers_to_scan and recent_scan:
         if lang == "ta":
             reply = (
@@ -307,7 +351,7 @@ def _synthesize_rag_reply(
                 f"• **Protein**: {recent_scan.protein}g\n"
                 f"• **Carbs**: {recent_scan.carbs}g | **Fiber**: {recent_scan.fiber}g\n"
                 f"• **Total Fat**: {recent_scan.fats}g (Saturated: {recent_scan.saturated_fat or 0}g)\n\n"
-                f"Ithoda quantity change panna Scanner page-la serving slider-a adjust pannalam. *(Photo estimation exact measurement illa — cooking oil poruthu konjam maaralam.)*"
+                f"*(Photo estimation exact measurement illa — cooking oil poruthu konjam maaralam.)*"
             )
         else:
             reply = (
@@ -315,12 +359,10 @@ def _synthesize_rag_reply(
                 f"• **Calories**: {recent_scan.calories} kcal\n"
                 f"• **Protein**: {recent_scan.protein}g\n"
                 f"• **Carbohydrates**: {recent_scan.carbs}g | **Fiber**: {recent_scan.fiber}g\n"
-                f"• **Total Fat**: {recent_scan.fats}g (Saturated: {recent_scan.saturated_fat or 0}g)\n\n"
-                f"*Note: Photo-based portion weights are visual estimates and depend on cooking oil/preparation.*"
+                f"• **Total Fat**: {recent_scan.fats}g (Saturated: {recent_scan.saturated_fat or 0}g)"
             )
         return reply, "Verified from your saved Scan History."
 
-    # 2. Food alternatives requested
     if asks_alternative and rag_foods:
         target = rag_foods[0]
         alts = (
@@ -336,54 +378,49 @@ def _synthesize_rag_reply(
         )
         if lang == "ta":
             return (
-                f"**{target.name}** ({target.protein}g protein, ₹{target.cost_per_serving_inr}) உணவுக்கு சிறந்த மாற்று உணவுகள்:\n\n{alt_lines}\n\n"
-                f"மூலம்: {target.nutrition_source}",
+                f"**{target.name}** ({target.protein}g protein) உணவுக்கு சிறந்த மாற்று உணவுகள்:\n\n{alt_lines}\n\nமூலம்: {target.nutrition_source}",
                 "Database-verified food comparison.",
             )
         if lang == "tanglish":
             return (
-                f"**{target.name}** ({target.protein}g protein, ₹{target.cost_per_serving_inr})-ku nalla budget alternatives:\n\n{alt_lines}\n\n"
-                f"Ungal dietary preference ({user.dietary_preference})-ku etha maari ithula ethavathu choose pannalam!",
+                f"**{target.name}** ({target.protein}g protein)-ku nalla budget alternatives:\n\n{alt_lines}",
                 "Database-verified food comparison.",
             )
         return (
-            f"Great balanced alternatives for **{target.name}** ({target.protein}g protein, {target.calories} kcal, ₹{target.cost_per_serving_inr}):\n\n{alt_lines}\n\n"
-            f"*Source: {target.nutrition_source}*",
+            f"Balanced alternatives for **{target.name}** ({target.protein}g protein, {target.calories} kcal):\n\n{alt_lines}\n\n*Source: {target.nutrition_source}*",
             "Database-verified food comparison.",
         )
 
-    # 3. Specific database foods matched (single or comparison)
     if rag_foods:
         lines = []
-        for f in rag_foods[:3]:
+        for f in rag_foods[:4]:
             ta_label = f" ({f.tamil_name})" if f.tamil_name else ""
-            unsat = round(f.mufa + f.pufa, 1)
+            factor = (requested_g / max(f.serving_weight_g, 1.0)) if requested_g else 1.0
+            srv = f"{requested_g:.0f}g (scaled from {f.serving_size})" if requested_g else f.serving_size
             lines.append(
-                f"**{f.name}{ta_label}** — *{f.serving_size}* ({f.region_origin})\n"
-                f"• Calories: **{f.calories} kcal** | Protein: **{f.protein}g** | Carbs: **{f.carbs}g** | Fiber: **{f.fiber}g**\n"
-                f"• Fats: **{f.fats}g** (Unsaturated: {unsat}g, Saturated: {f.saturated_fat}g) | Est. Cost: **₹{f.cost_per_serving_inr}**\n"
-                f"• Source: {f.nutrition_source}"
+                f"**{f.name}{ta_label}** — *{srv}* ({f.region_origin} | {f.category})\n"
+                f"• **Calories**: {round(f.calories*factor,1)} kcal | **Protein**: {round(f.protein*factor,1)}g | **Carbs**: {round(f.carbs*factor,1)}g | **Fiber**: {round(f.fiber*factor,1)}g | **Sugar**: {round(f.sugar*factor,1)}g\n"
+                f"• **Fats**: {round(f.fats*factor,1)}g (Sat: {round(f.saturated_fat*factor,1)}g, MUFA: {round(f.mufa*factor,1)}g, PUFA: {round(f.pufa*factor,1)}g, Trans: {round(f.trans_fat*factor,2)}g)\n"
+                f"• **Minerals**: Na {round(f.sodium_mg*factor,0)}mg, K {round(f.potassium_mg*factor,0)}mg, Ca {round(f.calcium_mg*factor,0)}mg, Fe {round(f.iron_mg*factor,1)}mg, Mg {round(f.magnesium_mg*factor,0)}mg, Zn {_fmt_opt(f.zinc_mg, 'mg', factor)}\n"
+                f"• **Vitamins & Water**: Vit A {round(f.vitamin_a_mcg*factor,0)}mcg, Vit B {_fmt_opt(f.vitamin_b_mg, 'mg', factor)}, Vit C {round(f.vitamin_c_mg*factor,1)}mg, Vit D {round(f.vitamin_d_iu*factor,0)}IU, Vit E {_fmt_opt(f.vitamin_e_mg, 'mg', factor)}, Vit K {_fmt_opt(f.vitamin_k_mcg, 'mcg', factor)}, Water {_fmt_opt(f.water_g, 'g', factor)}\n"
+                f"• **Source**: {f.nutrition_source} ({'Verified' if f.is_verified else 'Estimated'})"
             )
         joined = "\n\n".join(lines)
         if lang == "ta":
             return (
-                f"இதோ உங்கள் உணவின் ஊட்டச்சத்து விவரங்கள் (DHASA தரவுத்தளத்திலிருந்து):\n\n{joined}\n\n"
-                f"இதற்கு மாற்று உணவுகள் அல்லது சமையல் குறிப்புகள் வேண்டுமா?",
-                "Retrieved from verified food nutrition database.",
+                f"இதோ உங்கள் உணவின் முழு ஊட்டச்சத்து விவரங்கள்:\n\n{joined}",
+                "Retrieved from verified DHASA global food database.",
             )
         if lang == "tanglish":
             return (
-                f"Intha food nutrition details DHASA database-la irunthu:\n\n{joined}\n\n"
-                f"Ithukku alternative venuma, illa unga daily diet chart-la add pannalama?",
-                "Retrieved from verified food nutrition database.",
+                f"Intha food oda complete nutrition details DHASA database-la irunthu:\n\n{joined}",
+                "Retrieved from verified DHASA global food database.",
             )
         return (
-            f"Here are the verified nutrition details from the DHASA database:\n\n{joined}\n\n"
-            f"Ask me if you'd like to compare this with another food or find affordable protein swaps!",
-            "Retrieved from verified food nutrition database.",
+            f"Here are the verified nutrition details from the DHASA global food database:\n\n{joined}",
+            "Retrieved from verified DHASA global food database.",
         )
 
-    # 4. General protein / budget / fiber query
     if asks_recommendations:
         top_affordable = (
             db.query(FoodItem)
@@ -393,41 +430,29 @@ def _synthesize_rag_reply(
             .all()
         )
         list_str = "\n".join(
-            f"• **{f.name}**{f' ({f.tamil_name})' if f.tamil_name else ''}: {f.protein}g protein | {f.calories} kcal | {f.fiber}g fiber | ₹{f.cost_per_serving_inr}"
+            f"• **{f.name}**{f' ({f.tamil_name})' if f.tamil_name else ''}: {f.protein}g protein | {f.calories} kcal | {f.fiber}g fiber"
             for f in top_affordable
         )
         if lang == "ta":
-            return (
-                f"குறைந்த செலவில் அதிக புரதம் தரும் சிறந்த உணவுகள் (உங்கள் இலக்கு: {user.daily_protein_target:.0f}g/நாள்):\n\n{list_str}",
-                "Retrieved from verified food nutrition database.",
-            )
+            return f"குறைந்த செலவில் அதிக புரதம் தரும் உணவுகள்:\n\n{list_str}", "Retrieved from verified food database."
         if lang == "tanglish":
-            return (
-                f"Budget-la high protein kidaikura best foods (unga daily target: {user.daily_protein_target:.0f}g protein):\n\n{list_str}\n\n"
-                f"Veg, Egg, Non-Veg ethu venumo sollunga, athukku etha maari suggest panren!",
-                "Retrieved from verified food nutrition database.",
-            )
-        return (
-            f"Top affordable high-protein options from our database (aligned with your {user.daily_protein_target:.0f}g protein target):\n\n{list_str}",
-            "Retrieved from verified food nutrition database.",
-        )
+            return f"Budget-la high protein kidaikura foods:\n\n{list_str}", "Retrieved from verified food database."
+        return f"Top affordable high-protein options from our database:\n\n{list_str}", "Retrieved from verified food database."
 
-    # 5. Friendly multilingual guidance when food wasn't recognized
     if lang == "ta":
         return (
-            f"வணக்கம் {user.full_name}! நான் உங்கள் DHASA AI ஊட்டச்சத்து உதவியாளர். நீங்கள் கேட்ட உணவின் சரியான பெயரை (உதா: இட்லி, தோசை, சோயா, முட்டை, கொள்ளு, சாதம், சிக்கன்) குறிப்பிட்டால் அதன் சரியான கலோரி, புரதம் மற்றும் மாற்று உணவுகளை உடனே தருகிறேன்.",
-            "No exact food match found; please specify the food name.",
+            f"வணக்கம் {user.full_name}! நீங்கள் கேட்ட உணவு தற்போது தரவுத்தளத்தில் சரியாகக் கிடைக்கவில்லை. தயவுசெய்து உணவின் பெயரை (உதா: பாதாம், கீரை, இட்லி, தோசை, சோயா, முட்டை, ஆப்பிள், சிக்கன்) தெளிவாகக் குறிப்பிடவும்.",
+            "Food item not found in database; no values fabricated.",
         )
     if lang == "tanglish":
         return (
-            f"Vanakkam {user.full_name}! Naan unga DHASA AI nutrition assistant. Specific-a oru food name (example: Idli, Dosa, Soya Chunks, Muttai, Kollu, Paneer, Salmon, Chicken Biryani) kettinganna exact calories, protein, fiber matrum budget alternatives solluren!",
-            "No exact food match found; please specify the food name.",
+            f"Vanakkam {user.full_name}! Neenga ketta food name database-la match aagala. Specific food name (e.g. Almonds, Spinach, Idli, Dosa, Soya Chunks, Muttai, Apple, Chicken) sollunga, exact verified nutrition solluren!",
+            "Food item not found in database; no values fabricated.",
         )
     return (
-        f"Hello {user.full_name}! I'm DHASA AI, connected to our global & Tamil/Indian nutrition database. "
-        "I couldn't match a specific food name in that message — try naming any dish in English, Tamil, or Tanglish "
-        "(for example: *Idli*, *இட்லி*, *Soya Chunks*, *Muttai Dosa*, *Greek Salad*, or *ask about your scanned food*).",
-        "No exact food match found; please specify the food name.",
+        f"Hello {user.full_name}! I couldn't find an exact match for that item in our verified database, and I never invent nutrition numbers. "
+        "Please ask about any food in English, Tamil, or Tanglish (for example: *Almonds*, *100g Soya Chunks*, *Spinach*, *Dosa*, *Apple*, *Chicken*, or *Traditional Tamil foods*).",
+        "Food item not found in database; no values fabricated.",
     )
 
 
@@ -440,6 +465,7 @@ def process_assistant_message(
 ) -> dict:
     clean_msg = message.strip()
     lang = detect_language_style(clean_msg)
+    requested_g = _extract_requested_grams(clean_msg)
     rag_foods = retrieve_matching_foods(clean_msg, db, limit=5)
     recent_scan = _get_recent_scan_context(user, db, scan_context_id)
 
@@ -450,14 +476,14 @@ def process_assistant_message(
         .all()
     )
 
-    llm_reply = _call_hf_llm(clean_msg, lang, user, rag_foods, recent_scan, history_rows)
+    llm_reply = _call_hf_llm(clean_msg, lang, user, rag_foods, recent_scan, history_rows, requested_g)
     if llm_reply:
         reply = llm_reply
         ai_mode = "hf_llm_rag"
         uncertainty_note = "AI response grounded in verified DHASA database records."
     else:
         reply, uncertainty_note = _synthesize_rag_reply(
-            clean_msg, lang, user, rag_foods, recent_scan, history_rows, db
+            clean_msg, lang, user, rag_foods, recent_scan, history_rows, db, requested_g
         )
         ai_mode = "verified_db_rag"
 
@@ -476,26 +502,22 @@ def process_assistant_message(
         for f in rag_foods
     ]
 
-    db.add(
-        ChatMessage(
-            user_id=user.id,
-            session_id=session_id,
-            role="user",
-            content=clean_msg,
-            language_detected=lang,
-            referenced_foods_json=json.dumps(ref_payload, ensure_ascii=False),
-        )
-    )
-    db.add(
-        ChatMessage(
-            user_id=user.id,
-            session_id=session_id,
-            role="assistant",
-            content=reply,
-            language_detected=lang,
-            referenced_foods_json=json.dumps(ref_payload, ensure_ascii=False),
-        )
-    )
+    db.add(ChatMessage(
+        user_id=user.id,
+        session_id=session_id,
+        role="user",
+        content=clean_msg,
+        language_detected=lang,
+        referenced_foods_json=json.dumps(ref_payload, ensure_ascii=False),
+    ))
+    db.add(ChatMessage(
+        user_id=user.id,
+        session_id=session_id,
+        role="assistant",
+        content=reply,
+        language_detected=lang,
+        referenced_foods_json=json.dumps(ref_payload, ensure_ascii=False),
+    ))
     db.commit()
 
     return {

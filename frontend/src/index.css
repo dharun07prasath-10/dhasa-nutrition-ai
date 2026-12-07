@@ -8,6 +8,53 @@
   }
 }
 
+@keyframes dhasaLogoReveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.88);
+    filter: drop-shadow(0 0 0 rgba(34, 197, 94, 0));
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: drop-shadow(0 0 28px rgba(34, 197, 94, 0.35));
+  }
+}
+
+@keyframes dhasaAuraPulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.04);
+  }
+}
+
+@keyframes dhasaFadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-dhasa-logo {
+  animation: dhasaLogoReveal 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-dhasa-aura {
+  animation: dhasaAuraPulse 3.2s ease-in-out infinite;
+}
+
+.animate-dhasa-fade-up {
+  animation: dhasaFadeUp 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 /* Custom scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
@@ -23,4 +70,3 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.7);
 }
-

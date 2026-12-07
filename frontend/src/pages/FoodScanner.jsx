@@ -24,6 +24,7 @@ export default function FoodScanner({ setActiveTab, onSelectRecipe, onAskAssista
   const [imageFile, setImageFile] = useState(null);
   const [manualQuery, setManualQuery] = useState('');
   const [customHint, setCustomHint] = useState('');
+  const [prepStyle, setPrepStyle] = useState('cooked');
   const [portionMultiplier, setPortionMultiplier] = useState(1.0);
   const [loading, setLoading] = useState(false);
   const [scanResult, setScanResult] = useState(null);
@@ -115,6 +116,7 @@ export default function FoodScanner({ setActiveTab, onSelectRecipe, onAskAssista
       if (hint && hint.trim()) formData.append('custom_hint', hint.trim());
       formData.append('portion_multiplier', mult || 1.0);
       formData.append('scan_mode', mode);
+      formData.append('preparation_style', prepStyle);
       const result = await api.scanImage(formData);
       setScanResult(result);
       syncEditableItems(result);
@@ -133,6 +135,7 @@ export default function FoodScanner({ setActiveTab, onSelectRecipe, onAskAssista
       const formData = new FormData();
       formData.append('food_name', queryText.trim());
       formData.append('portion_multiplier', mult || 1.0);
+      formData.append('preparation_style', prepStyle);
       formData.append('save_to_history', String(saveHistory));
       if (existingScanId) formData.append('scan_id', String(existingScanId));
       const result = await api.scanText(formData);
@@ -274,6 +277,19 @@ export default function FoodScanner({ setActiveTab, onSelectRecipe, onAskAssista
           onChange={handleFileChange}
           className="hidden"
         />
+
+        <select
+          value={prepStyle}
+          onChange={(e) => setPrepStyle(e.target.value)}
+          className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-bold capitalize"
+          aria-label="Preparation variation"
+        >
+          <option value="cooked">Preparation: Cooked</option>
+          <option value="raw">Preparation: Raw</option>
+          <option value="fried">Preparation: Fried</option>
+          <option value="processed">Preparation: Processed</option>
+          <option value="dry">Preparation: Dry</option>
+        </select>
       </div>
 
       {/* Scanner Input Card */}
