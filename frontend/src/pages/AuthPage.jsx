@@ -5,7 +5,7 @@ import { Lock, Mail, User, ArrowRight, AlertCircle, Eye, EyeOff, ShieldCheck, Pl
 
 export default function AuthPage({ onReplayIntro }) {
   const { login, signup } = useAuth();
-  const [mode, setMode] = useState('login'); // 'login' | 'signup'
+  const [mode, setMode] = useState('login'); // 'login' | 'signup' | 'admin'
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -18,7 +18,7 @@ export default function AuthPage({ onReplayIntro }) {
     setError('');
     setLoading(true);
     try {
-      if (mode === 'login') {
+      if (mode === 'login' || mode === 'admin') {
         await login(email.trim(), password);
       } else {
         if (fullName.trim().length < 2) {
@@ -80,16 +80,15 @@ export default function AuthPage({ onReplayIntro }) {
         {/* Right Auth Form */}
         <div className="p-6 sm:p-8 flex flex-col justify-center space-y-6">
           {/* Mode Switch */}
-          <div className="grid grid-cols-2 bg-slate-800/80 p-1 rounded-xl border border-slate-700">
+          <div className="grid grid-cols-3 bg-slate-800/80 p-1 rounded-xl border border-slate-700 gap-1">
             <button
               type="button"
               onClick={() => {
                 setMode('login');
                 setError('');
               }}
-              className={`py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors ${
-                mode === 'login' ? 'bg-brand-500 text-white shadow' : 'text-slate-300 hover:text-white'
-              }`}
+              className={`py-2 rounded-lg text-xs font-bold transition-colors ${mode === 'login' ? 'bg-brand-500 text-white shadow' : 'text-slate-300 hover:text-white'
+                }`}
             >
               Sign In
             </button>
@@ -99,20 +98,37 @@ export default function AuthPage({ onReplayIntro }) {
                 setMode('signup');
                 setError('');
               }}
-              className={`py-2 rounded-lg text-xs sm:text-sm font-bold transition-colors ${
-                mode === 'signup' ? 'bg-brand-500 text-white shadow' : 'text-slate-300 hover:text-white'
-              }`}
+              className={`py-2 rounded-lg text-xs font-bold transition-colors ${mode === 'signup' ? 'bg-brand-500 text-white shadow' : 'text-slate-300 hover:text-white'
+                }`}
             >
               Create Account
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('admin');
+                setEmail('dharun07prasath@gmail.com');
+                setError('');
+              }}
+              className={`py-2 rounded-lg text-xs font-bold transition-colors ${mode === 'admin' ? 'bg-amber-500 text-slate-950 shadow' : 'text-amber-300 hover:text-amber-200'
+                }`}
+            >
+              Admin Login
             </button>
           </div>
 
           <div>
             <h2 className="text-xl font-extrabold text-white">
-              {mode === 'login' ? 'Welcome back to DHASA AI' : 'Create your DHASA AI account'}
+              {mode === 'admin'
+                ? 'DHASA AI Admin Portal'
+                : mode === 'login'
+                ? 'Welcome back to DHASA AI'
+                : 'Create your DHASA AI account'}
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              {mode === 'login'
+              {mode === 'admin'
+                ? 'Authorized administrator access for dharun07prasath@gmail.com.'
+                : mode === 'login'
                 ? 'Sign in with your registered email address and password.'
                 : 'Quick signup with your name, email address, and password.'}
             </p>

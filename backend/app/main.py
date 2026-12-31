@@ -67,7 +67,9 @@ def startup_db_seed():
 
         # 2. Ensure authorized admin account exists
         admin_email = settings.ADMIN_EMAIL.strip().lower()
-        admin_user = db.query(User).filter(User.email == admin_email).first()
+        admin_user = db.query(User).filter(
+            (User.email == admin_email) | (User.username == "dhasa_admin")
+        ).first()
         if not admin_user:
             admin_user = User(
                 username="dhasa_admin",
@@ -84,7 +86,10 @@ def startup_db_seed():
             )
             db.add(admin_user)
             db.commit()
-        elif admin_user.role != "admin":
+        else:
+            admin_user.email = admin_email
+            admin_user.hashed_password = hash_password(settings.ADMIN_PASSWORD)
+            admin_user.full_name = settings.ADMIN_NAME
             admin_user.role = "admin"
             db.commit()
 

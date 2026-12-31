@@ -548,6 +548,10 @@ class ScannerResult(BaseModel):
     is_verified: bool = True
     confidence: float
     needs_confirmation: bool = False
+    is_food_detected: bool = True
+    uncertainty_message: Optional[str] = None
+    candidates: List[Dict[str, Any]] = []
+    image_quality: Optional[Dict[str, Any]] = None
     is_multi_food_plate: bool = False
     recognized_items: List[RecognizedPlateItem] = []
     serving_size: str

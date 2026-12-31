@@ -9,6 +9,13 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from ..config import settings
 from ..models import FoodItem, FoodAlias
+from ml.camera_pipeline import (
+    validate_image_quality,
+    detect_non_food_subject,
+    is_non_food_label,
+    evaluate_prediction_uncertainty,
+    UNCERTAINTY_MESSAGE,
+)
 
 FOOD_NAME_SYNONYMS = {
     "idli": "Steamed Idli",
@@ -337,6 +344,14 @@ def identify_foods_from_image(
     filename: Optional[str] = None,
     preparation_style: Optional[str] = None,
 ) -> Tuple[List[dict], bool]:
+    if not (custom_hint and custom_hint.strip()):
+        quality = validate_image_quality(image_bytes)
+        if not quality["ok"]:
+            raise ValueError(quality["reason"])
+        non_food_reason = detect_non_food_subject(image_bytes)
+        if non_food_reason:
+            raise ValueError(non_food_reason)
+
     if custom_hint and custom_hint.strip():
         parts = _parse_multi_food_hint(custom_hint.strip())
         detected = []
